@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#b8f5d0">
+<title>Hisab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, exact household ledger. IDEA: a pocket hisab book that does its own totals.
+   PICTURE: the live month — net figure on a mint field beside where the money went.
+   COLOUR+TYPE: black/white plus mint #b8f5d0; Space Grotesk 700 figures, Inter text.
+   LAYOUT: sticky header with month switch, tab row, views; floating + to add. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0c0b);--ink:light-dark(#0e0f0e,#f1f2f0);--mute:light-dark(#5c605d,#a2a7a4);--line:light-dark(#e5e7e4,#272a27);--card:light-dark(#f5f6f4,#151715);--mint:#b8f5d0;--hb:light-dark(#b8f5d0,#0b0c0b);--hi:light-dark(#0e0f0e,#b8f5d0);--acc:light-dark(#1d9a59,#b8f5d0);--neg:light-dark(#b8341c,#ff9277);--pos:light-dark(#137a44,#8be8b2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h2{font-size:22px;margin-bottom:14px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.band{padding:clamp(20px,3.5vw,44px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.fig{position:relative;min-height:300px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.scroll{overflow-x:auto}small,.mute{color:var(--mute)}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-weight:600;white-space:nowrap}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.mint{background:var(--mint);color:#0e0f0e;border-color:var(--mint)}
+.empty{padding:28px 18px;border:1px dashed var(--line);border-radius:14px;text-align:center;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head><body>
+
+<style>
+#login{min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#login[hidden],#appw[hidden]{display:none}
+.lg1{background:var(--hb);color:var(--hi);padding:max(48px,env(safe-area-inset-top)) max(6vw,20px) 40px;display:flex;flex-direction:column;justify-content:center;gap:14px}
+.lg1 h1{font-size:clamp(44px,8vw,72px)}.lg1 p{font-size:17px;max-width:30em;margin:0;opacity:.85}
+.lg2{padding:40px max(6vw,20px);display:flex;flex-direction:column;justify-content:center;max-width:460px;width:100%;margin:0 auto}
+.lg2 .btn{width:100%;margin-top:6px}.lk{background:none;border:0;color:var(--mute);text-decoration:underline;min-height:44px;margin-top:6px}
+@media(max-width:760px){#login{grid-template-columns:minmax(0,1fr);align-content:start}.lg1{padding-bottom:28px}}
+</style>
+<section id="login" hidden>
+ <div class="lg1"><h1>Hisab</h1><p>Apna har kharcha aur kamai ek jagah. Receipt ki photo lijiye, baaki hisab app karega.</p></div>
+ <form class="lg2" id="lform" autocomplete="on">
+  <h2 id="ltitle">Sign in</h2>
+  <label class="fl">Email<input id="lemail" type="email" autocomplete="email" required></label>
+  <label class="fl">Password<input id="lpass" type="password" autocomplete="current-password" minlength="6" required></label>
+  <div class="hint" id="lerr" role="status"></div>
+  <button class="btn pri" id="lgo" type="submit">Sign in</button>
+  <button class="lk" type="button" id="lswap">New here? Create an account</button>
+  <button class="lk" type="button" id="lforgot">Forgot password</button>
+ </form>
+</section>
+<div id="appw" hidden>
+<style>
+header{position:sticky;top:0;padding-top:env(safe-area-inset-top);z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px max(5vw,16px);max-width:1240px;margin:0 auto}
+.brand{font:700 22px "Space Grotesk",sans-serif;margin-right:auto}
+.ms{display:flex;align-items:center;gap:2px}.ms button{width:44px;height:44px;border:0;background:none;font-size:22px;border-radius:10px}
+.ms b{min-width:96px;text-align:center;font:700 17px "Space Grotesk",sans-serif;white-space:nowrap}
+nav{display:flex;gap:4px;overflow-x:auto;padding:0 max(5vw,16px);max-width:1240px;margin:0 auto}
+nav a{flex:none;padding:10px 12px;text-decoration:none;color:var(--mute);font-weight:600;border-bottom:3px solid transparent}
+nav a.on{color:var(--ink);border-color:var(--acc)}
+#st{font-size:13px;color:var(--mute);padding:0 max(5vw,16px);max-width:1240px;margin:0 auto}#st:empty{display:none}
+</style>
+<header>
+ <div class="hd"><div class="brand">Hisab</div>
+  <div class="ms"><button id="pm" aria-label="Previous month">‹</button><b id="ml">—</b><button id="nm" aria-label="Next month">›</button></div>
+  <button class="btn" id="exp">Export CSV</button><button class="btn" id="out">Sign out</button></div>
+ <nav id="nav"><a href="#month">Month</a><a href="#txns">Transactions</a><a href="#recurring">Recurring</a><a href="#year">Year</a><a href="#receipts">Receipts</a></nav>
+ <div id="st">Loading your records…</div>
+</header>
+
+<style>
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:0;border-bottom:1px solid var(--line)}
+.hl{background:var(--hb);color:var(--hi);padding:clamp(22px,4vw,48px) max(5vw,16px);display:flex;flex-direction:column;gap:18px}
+:root[data-theme=dark] .hl{border-right:1px solid var(--line)}
+.hl .lab{font-size:14px;font-weight:600;opacity:.8}
+.big{font-size:clamp(38px,7vw,60px);letter-spacing:-.02em}
+.duo{display:flex;gap:28px;flex-wrap:wrap}.duo div{display:flex;flex-direction:column}.duo .num{font-size:24px;white-space:nowrap}
+.hl .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
+.hl .acts .btn{background:var(--hi);color:var(--hb);border-color:var(--hi)}
+.hl .acts .btn.ghost{background:transparent;color:var(--hi)}
+.hr{padding:clamp(22px,4vw,48px) max(5vw,16px)}
+.bars{display:flex;flex-direction:column;gap:12px}
+.br{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:15px}
+.br .t{height:12px;background:var(--card);border-radius:6px;overflow:hidden}.br .t i{display:block;height:100%;background:var(--ink);border-radius:6px}
+.br:first-child .t i{background:var(--acc)}
+.br span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}
+.grid2{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:clamp(20px,4vw,48px)}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.kv b{white-space:nowrap}
+@media(max-width:760px){.hero,.grid2{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main id="v-month" class="view">
+ <section class="hero">
+  <div class="hl">
+   <div><div class="lab" id="hlab">Saved this month</div><div class="big num" id="hnet">₹0</div></div>
+   <div class="duo"><div><span class="lab">Income</span><span class="num" id="hin">₹0</span></div><div><span class="lab">Expenses</span><span class="num" id="hex">₹0</span></div></div>
+   <div class="lab" id="hcmp"></div>
+   <div class="acts"><button class="btn" data-add="expense">Add expense</button><button class="btn ghost" data-add="income">Add income</button><button class="btn ghost" id="scanTop">Scan receipt</button></div>
+  </div>
+  <div class="hr"><h2>Where the money went</h2><div class="bars" id="mcat"></div></div>
+ </section>
+ <section class="band"><div class="wrap grid2">
+  <div><h2>Recent</h2><div id="mrec"></div></div>
+  <div><h2>This month at a glance</h2><div id="mglance"></div></div>
+ </div></section>
+</main>
+
+<style>
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.tools input,.tools select{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);font-size:16px}
+.tools input{flex:1 1 200px}
+.day{font-size:13px;font-weight:600;color:var(--mute);padding:16px 0 4px;display:flex;justify-content:space-between}
+.tx{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;padding:10px 4px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;min-height:56px}
+.tx:hover{background:var(--card)}
+.ic{width:40px;height:40px;border-radius:12px;background:var(--card);display:grid;place-items:center;font:700 16px "Space Grotesk",sans-serif}
+.tx.income .ic{background:var(--mint);color:#0e0f0e}
+.tm{display:flex;flex-direction:column;overflow:hidden}.tm b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.amt{font:600 16px "Space Grotesk",sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}.amt.income{color:var(--pos)}
+.sum{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:8px;font-size:15px}.sum b{white-space:nowrap}
+</style>
+<main id="v-txns" class="view band" hidden><div class="wrap">
+ <h2>Transactions</h2>
+ <div class="tools">
+  <input id="q" type="search" placeholder="Search description, note, category" aria-label="Search">
+  <select id="fper" aria-label="Period"><option value="m">Selected month</option><option value="y">Selected year</option><option value="a">All time</option></select>
+  <select id="ftype" aria-label="Type"><option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select>
+  <select id="fcat" aria-label="Category"><option value="">All categories</option></select>
+  <button class="btn" id="aicat" hidden>Auto-categorize “Other”</button>
+ </div>
+ <div class="sum" id="tsum"></div>
+ <div id="tlist"></div>
+</div></main>
+
+<main id="v-recurring" class="view band" hidden><div class="wrap">
+ <h2>Repeating expenses</h2>
+ <p class="mute" style="margin-top:-6px">Bills you marked as recurring, plus payees that show up in three or more months of the last year.</p>
+ <div class="sum" id="rsum"></div>
+ <div class="scroll"><table id="rtab"></table></div>
+</div></main>
+<style>
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600}td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--card);white-space:nowrap}.tag.y{background:var(--mint);color:#0e0f0e}
+.ylead{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.ylead div{background:var(--card);border-radius:14px;padding:14px}.ylead .num{font-size:clamp(20px,3vw,28px);display:block;margin-top:4px;white-space:nowrap}
+.legend{display:flex;gap:16px;font-size:14px;margin-bottom:6px}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+@media(max-width:600px){.ylead{grid-template-columns:repeat(2,minmax(0,1fr))}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+
+<main id="v-year" class="view band" hidden><div class="wrap">
+ <h2 id="ytitle">Year</h2>
+ <div class="ylead" id="ylead"></div>
+ <div class="legend"><span><i style="background:var(--acc)"></i>Income</span><span><i style="background:var(--ink)"></i>Expenses</span></div>
+ <div class="fig"><svg id="ych" role="img" aria-label="Income and expenses by month"></svg></div>
+ <h2 style="margin-top:28px">Expenses by category</h2>
+ <table class="stack" id="ycat"></table>
+</div></main>
+
+<style>
+.rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+.rc{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg);padding:0;text-align:left;display:flex;flex-direction:column}
+.rc .im{aspect-ratio:3/4;background:var(--card);display:grid;place-items:center;font:700 20px "Space Grotesk",sans-serif;color:var(--mute)}
+.rc img{width:100%;height:100%;object-fit:cover;display:block}
+.rc div.c{padding:10px 12px;display:flex;flex-direction:column;font-size:14px}.rc b{font-family:"Space Grotesk",sans-serif;font-size:16px}
+</style>
+<main id="v-receipts" class="view band" hidden><div class="wrap">
+ <h2>Receipts</h2>
+ <div class="tools"><select id="rper" aria-label="Period"><option value="m">Selected month</option><option value="y">Selected year</option><option value="a">All time</option></select></div>
+ <div class="rgrid" id="rgrid"></div>
+</div></main>
+
+<style>
+.fab{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));width:60px;height:60px;border-radius:50%;border:0;background:var(--mint);color:#0e0f0e;font-size:32px;box-shadow:0 6px 20px rgb(0 0 0/.22);z-index:6}
+.ov{position:fixed;inset:0;background:rgb(0 0 0/.45);z-index:10;display:flex;align-items:flex-end;justify-content:center}
+.ov[hidden]{display:none}
+.sh{background:var(--bg);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:20px 20px 28px}
+@media(min-width:700px){.ov{align-items:center}.sh{border-radius:18px}}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:12px;padding:4px;margin-bottom:16px}
+.seg button{min-height:44px;border:0;border-radius:9px;background:none;font-weight:600}.seg button.on{background:var(--bg);box-shadow:0 1px 3px rgb(0 0 0/.15)}
+.fl{display:flex;flex-direction:column;gap:4px;margin-bottom:12px;font-size:14px;font-weight:600}
+.fl input,.fl select,.fl textarea{min-height:46px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--bg);font-size:16px;font-weight:400}
+.f2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+#famt{font:700 28px "Space Grotesk",sans-serif}
+.hint{font-size:13px;font-weight:400;color:var(--mute);min-height:1.2em}
+.rbox{border:1px dashed var(--line);border-radius:12px;padding:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.rbox img{width:64px;height:84px;object-fit:cover;border-radius:8px}
+.fa{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.fa .pri{flex:1}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;z-index:20;display:flex;gap:14px;align-items:center;max-width:92vw}
+.toast button{background:none;border:0;color:var(--mint);font-weight:700;min-height:36px}
+</style>
+<button class="fab" id="fab" aria-label="Add transaction">+</button>
+<div class="ov" id="ov" hidden><form class="sh" id="frm" autocomplete="off">
+ <h2 id="ftitle">Add transaction</h2>
+ <div class="seg"><button type="button" data-t="expense" class="on">Expense</button><button type="button" data-t="income">Income</button></div>
+ <label class="fl">Amount (₹)<input id="famt" type="number" inputmode="decimal" step="0.01" min="0" required></label>
+ <div class="f2"><label class="fl">Date<input id="fdate" type="date" required></label>
+  <label class="fl">Paid by<select id="fmode"><option>UPI</option><option>Cash</option><option>Card</option><option>Bank transfer</option><option>Cheque</option></select></label></div>
+ <label class="fl">Description / payee<input id="fdesc" placeholder="e.g. Reliance Fresh, electricity bill"><span class="hint" id="fhint"></span></label>
+ <div class="f2"><label class="fl">Category<select id="fcatsel"></select></label>
+  <label class="fl">Repeats<select id="frec"><option value="">No</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></label></div>
+ <label class="fl">Note<input id="fnote" placeholder="Optional"></label>
+ <div class="rbox" id="rbox"><span id="rprev" class="mute">No receipt attached</span>
+  <label class="btn" style="display:inline-flex;align-items:center">Attach photo<input id="ffile" type="file" accept="image/*,application/pdf" hidden></label>
+  <button type="button" class="btn mint" id="fscan" hidden>Read receipt</button>
+  <button type="button" class="btn" id="frm-r" hidden>Remove</button></div>
+ <div class="hint" id="ferr" role="status"></div>
+ <div class="fa"><button class="btn pri" id="fsave" type="submit">Save</button><button class="btn" type="button" id="fcancel">Cancel</button><button class="btn" type="button" id="fdel" hidden>Delete</button></div>
+</form></div>
+<div id="toastBox"></div>
+</div>
+<div id="boot" style="position:fixed;inset:0;display:grid;place-items:center;font:700 28px 'Space Grotesk',sans-serif">Hisab</div>
+
+<script type="module" src="app.js"></script>
+</body></html>

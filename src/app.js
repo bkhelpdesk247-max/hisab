@@ -1,0 +1,292 @@
+import { initializeApp } from 'firebase/app';
+import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, deleteDoc, getDoc, onSnapshot } from 'firebase/firestore';
+import { firebaseConfig } from './firebase-config.js';
+
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const NATIVE = !!window.Capacitor?.isNativePlatform?.();
+let now = new Date();
+const todayS = () => { now = new Date(); return now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()); };
+const inr = (n, d = 0) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: d, minimumFractionDigits: 0 });
+const inr2 = n => inr(n, Number.isInteger(n) ? 0 : 2);
+const cmp = n => n >= 1e7 ? '₹' + (n / 1e7).toFixed(1) + 'Cr' : n >= 1e5 ? '₹' + (n / 1e5).toFixed(1) + 'L' : n >= 1e3 ? '₹' + Math.round(n / 1e3) + 'k' : '₹' + Math.round(n);
+
+const CATS = {
+  expense: ['Food & Dining', 'Groceries', 'Fuel & Transport', 'Shopping', 'Bills & Utilities', 'Phone & Internet', 'Rent', 'EMI & Loans', 'Insurance', 'Health', 'Education', 'Entertainment', 'Travel', 'Business Expense', 'Taxes & Fees', 'Personal Care', 'Gifts & Donations', 'Household', 'Other'],
+  income: ['Salary', 'Business Income', 'Interest & Dividends', 'Rent Received', 'Refund', 'Other Income']
+};
+const KW = [[/swiggy|zomato|restaurant|cafe|dhaba|pizza|burger|biryani|domino|mcdonald|kfc|bakery|sweets|chai|food/, 'Food & Dining'], [/grocer|kirana|bigbasket|blinkit|zepto|dmart|d-mart|reliance fresh|vegetable|sabzi|milk|dairy|ration/, 'Groceries'], [/petrol|diesel|fuel|indian oil|iocl|hpcl|bharat petroleum|bpcl|uber|ola|rapido|metro|bus|auto|toll|fastag|parking|cng/, 'Fuel & Transport'], [/amazon|flipkart|myntra|meesho|ajio|nykaa|shopping|mall|cloth/, 'Shopping'], [/electric|bijli|bses|tata power|mseb|water bill|gas cylinder|lpg|indane|piped gas|maintenance/, 'Bills & Utilities'], [/jio|airtel|vodafone|\bvi\b|bsnl|broadband|wifi|recharge|internet|dth|tata play/, 'Phone & Internet'], [/\brent\b|landlord/, 'Rent'], [/emi|loan|credit card bill/, 'EMI & Loans'], [/insurance|\blic\b|premium|policy/, 'Insurance'], [/medic|pharma|chemist|hospital|doctor|clinic|apollo|lab test|dental/, 'Health'], [/school|college|tuition|fee|course|books|coaching/, 'Education'], [/netflix|prime video|hotstar|spotify|movie|pvr|inox|youtube/, 'Entertainment'], [/irctc|train|flight|indigo|air india|makemytrip|hotel|oyo|goibibo/, 'Travel'], [/gst|income tax|\btds\b|challan|stamp|court|fine|bank charge/, 'Taxes & Fees'], [/salon|parlour|barber|spa|gym/, 'Personal Care'], [/donation|temple|gurudwara|church|mandir|gift|shagun/, 'Gifts & Donations'], [/wheat|raw material|labour|mill|machine|repair|transport charge|freight|packing|bardana|godown/, 'Business Expense'], [/furniture|utensil|appliance|plumber|electrician|carpenter|cleaning|maid/, 'Household']];
+const KWI = [[/salary|payroll|wages/, 'Salary'], [/interest|dividend|\bfd\b/, 'Interest & Dividends'], [/rent/, 'Rent Received'], [/refund|cashback|reversal/, 'Refund'], [/sale|sales|atta|choker|customer|business|invoice|order/, 'Business Income']];
+const keyOf = d => String(d || '').toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2).slice(0, 2).join(' ');
+const FM = { weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12 };
+
+let txns = [], rules = {}, col = null, rcol = null, bookRef = null, unsub = [];
+let cur = { y: now.getFullYear(), m: now.getMonth() };
+function guess(desc, type) { const k = keyOf(desc); if (k && rules[type + ':' + k]) return rules[type + ':' + k]; const d = String(desc || '').toLowerCase(); for (const [r, c] of (type === 'income' ? KWI : KW)) if (r.test(d)) return c; return type === 'income' ? 'Other Income' : 'Other'; }
+const st = t => { $('#st').textContent = t || ''; };
+function toast(msg, undo) { const b = $('#toastBox'); b.innerHTML = '<div class="toast"><span></span>' + (undo ? '<button type="button">Undo</button>' : '') + '</div>'; b.querySelector('span').textContent = msg; if (undo) b.querySelector('button').onclick = () => { b.innerHTML = ''; undo(); }; clearTimeout(toast.t); toast.t = setTimeout(() => b.innerHTML = '', 6000); }
+const ymS = () => cur.y + '-' + pad(cur.m + 1);
+const inPer = (t, p) => p === 'a' || (p === 'y' ? t.date.startsWith(cur.y + '-') : t.date.startsWith(ymS()));
+const tot = (arr, type) => arr.reduce((s, t) => s + (t.type === type ? t.amount : 0), 0);
+const row = t => `<button type="button" class="tx ${t.type}" data-id="${esc(t.id)}"><span class="ic">${esc((t.cat || '?').slice(0, 1))}</span><span class="tm"><b>${esc(t.desc || t.cat)}</b><small>${esc(t.cat)} · ${esc(t.mode)}${t.rec ? ' · repeats ' + esc(t.rec) : ''}${t.receipt ? ' · receipt' : ''}</small></span><span class="amt ${t.type}">${t.type === 'income' ? '+' : '−'}${inr2(t.amount)}</span></button>`;
+const dlabel = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: y === now.getFullYear() ? undefined : 'numeric' }); };
+
+/* ---------- receipt images (stored as compressed JPEG in Firestore) ---------- */
+const imgCache = new Map();
+async function receiptURL(id) {
+  if (imgCache.has(id)) return imgCache.get(id);
+  const p = getDoc(doc(rcol, id)).then(s => (s.exists() && s.data().data) || '').catch(() => '');
+  imgCache.set(id, p); return p;
+}
+function fillImgs(root) { for (const im of root.querySelectorAll('img[data-rid]:not([src])')) receiptURL(im.dataset.rid).then(u => { if (u && u.startsWith('data:image/')) im.src = u; }); }
+
+function catBars(list, el, n) {
+  const by = {}; for (const t of list) if (t.type === 'expense') by[t.cat] = (by[t.cat] || 0) + t.amount;
+  const e = Object.entries(by).sort((a, b) => b[1] - a[1]); const max = e[0]?.[1] || 1, sum = e.reduce((s, x) => s + x[1], 0);
+  el.innerHTML = e.length ? e.slice(0, n).map(([c, v]) => `<div class="br"><span>${esc(c)}</span><span class="t"><i style="width:${(v / max * 100).toFixed(1)}%"></i></span><span>${inr(v)} <small>${Math.round(v / sum * 100)}%</small></span></div>`).join('') : '<div class="empty">No expenses this month yet. Tap <b>Add expense</b> or <b>Scan receipt</b> to start.</div>';
+}
+
+function renderMonth() {
+  const L = txns.filter(t => inPer(t, 'm')); const i = tot(L, 'income'), x = tot(L, 'expense'), net = i - x; const today = todayS();
+  $('#hlab').textContent = net >= 0 ? 'Saved in ' + MN[cur.m] + ' ' + cur.y : 'Overspent in ' + MN[cur.m] + ' ' + cur.y;
+  $('#hnet').textContent = (net < 0 ? '−' : '') + inr(Math.abs(net)); $('#hin').textContent = inr(i); $('#hex').textContent = inr(x);
+  const pm = cur.m ? cur.y + '-' + pad(cur.m) : (cur.y - 1) + '-12'; const px = txns.reduce((s, t) => s + (t.type === 'expense' && t.date.startsWith(pm) ? t.amount : 0), 0);
+  $('#hcmp').textContent = px && x ? `Spending ${x >= px ? 'up' : 'down'} ${Math.abs(Math.round((x - px) / px * 100))}% vs last month (${inr(px)})` : '';
+  catBars(L, $('#mcat'), 8);
+  const R = [...L].sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts).slice(0, 8);
+  $('#mrec').innerHTML = R.length ? R.map(row).join('') + (L.length > 8 ? '<p><a href="#txns">See all ' + L.length + ' transactions</a></p>' : '') : '<div class="empty">Nothing recorded for this month.</div>';
+  const modes = {}; for (const t of L) if (t.type === 'expense') modes[t.mode] = (modes[t.mode] || 0) + t.amount;
+  const days = new Date(cur.y, cur.m + 1, 0).getDate(), el = ymS() === today.slice(0, 7) ? now.getDate() : days;
+  const rec = L.filter(t => t.type === 'expense' && t.rec).reduce((s, t) => s + t.amount, 0); const big = L.filter(t => t.type === 'expense').sort((a, b) => b.amount - a.amount)[0];
+  const kv = [['Transactions', L.length], ['Average spend per day', inr(x / el)], ['Recurring bills paid', inr(rec)], ['Biggest expense', big ? inr(big.amount) + ' · ' + (big.desc || big.cat) : '—'], ['Savings rate', i ? Math.round(net / i * 100) + '%' : '—'], ...Object.entries(modes).sort((a, b) => b[1] - a[1]).map(([m, v]) => ['Paid by ' + m, inr(v)]), ['Receipts attached', L.filter(t => t.receipt).length]];
+  $('#mglance').innerHTML = kv.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+}
+
+function renderTxns() {
+  const q = $('#q').value.trim().toLowerCase(), p = $('#fper').value, ty = $('#ftype').value, c = $('#fcat').value;
+  const L = txns.filter(t => inPer(t, p) && (!ty || t.type === ty) && (!c || t.cat === c) && (!q || (t.desc + ' ' + t.note + ' ' + t.cat + ' ' + t.mode).toLowerCase().includes(q))).sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
+  $('#tsum').innerHTML = `<span>${L.length} entries</span><span>In <b>${inr(tot(L, 'income'))}</b></span><span>Out <b>${inr(tot(L, 'expense'))}</b></span>`;
+  let h = '', d = ''; for (const t of L.slice(0, 400)) { if (t.date !== d) { d = t.date; const ds = L.filter(x => x.date === d && x.type === 'expense').reduce((s, x) => s + x.amount, 0); h += `<div class="day"><span>${esc(dlabel(d))}</span><span>${ds ? '−' + inr(ds) : ''}</span></div>`; } h += row(t); }
+  $('#tlist').innerHTML = h || '<div class="empty">No transactions match.</div>';
+  if (L.length > 400) $('#tlist').insertAdjacentHTML('beforeend', '<p class="mute">Showing the latest 400. Narrow the search to see older ones.</p>');
+  $('#aicat').hidden = true;
+}
+
+function renderRec() {
+  const from = new Date(now.getFullYear(), now.getMonth() - 11, 1); const fromS = from.getFullYear() + '-' + pad(from.getMonth() + 1);
+  const g = {}; for (const t of txns) { if (t.type !== 'expense' || t.date.slice(0, 7) < fromS) continue; const k = keyOf(t.desc) || ('#' + t.cat); (g[k] = g[k] || []).push(t); }
+  const rows = [];
+  for (const [k, L] of Object.entries(g)) {
+    L.sort((a, b) => a.date.localeCompare(b.date)); const months = new Set(L.map(t => t.date.slice(0, 7))).size; const flag = [...L].reverse().find(t => t.rec);
+    if (!flag && (months < 3 || k.startsWith('#'))) continue;
+    const last = L[L.length - 1], avg = L.reduce((s, t) => s + t.amount, 0) / L.length; const fr = flag?.rec || (months >= 6 || months >= L.length * .8 ? 'monthly' : 'irregular');
+    const perM = fr === 'irregular' ? L.reduce((s, t) => s + t.amount, 0) / 12 : avg * FM[fr]; let next = '';
+    if (FM[fr]) { const [y, m, d] = last.date.split('-').map(Number); const add = { weekly: [0, 7], monthly: [1, 0], quarterly: [3, 0], yearly: [12, 0] }[fr]; next = new Date(y, m - 1 + add[0], d + add[1]).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); }
+    rows.push({ name: last.desc || last.cat, cat: last.cat, fr, flag: !!flag, n: L.length, months, avg, last: last.amount, lastD: last.date, perM, year: perM * 12, next });
+  }
+  rows.sort((a, b) => b.year - a.year); const m = rows.reduce((s, r) => s + r.perM, 0);
+  $('#rsum').innerHTML = rows.length ? `<span>${rows.length} repeating items</span><span>About <b>${inr(m)}</b> a month</span><span>About <b>${inr(m * 12)}</b> a year</span>` : '';
+  $('#rtab').className = rows.length ? 'stack' : '';
+  $('#rtab').innerHTML = rows.length ? '<thead><tr><th>Payee</th><th>How often</th><th class="n">Usual amount</th><th class="n">Last paid</th><th>Next due</th><th class="n">Per year</th></tr></thead><tbody>' + rows.map(r => `<tr><td><b>${esc(r.name)}</b><br><small>${esc(r.cat)} · ${r.n} payments in ${r.months} months</small></td><td><span class="tag ${r.flag ? 'y' : ''}">${esc(r.fr)}</span>${r.flag ? '' : ' <small>detected</small>'}</td><td class="n">${inr(r.avg)}</td><td class="n">${inr2(r.last)}<br><small>${esc(dlabel(r.lastD))}</small></td><td>${esc(r.next || '—')}</td><td class="n"><b>${inr(r.year)}</b></td></tr>`).join('') + '</tbody>' : '<tbody><tr><td><div class="empty">No repeating expenses yet. Set <b>Repeats</b> on a bill (rent, EMI, recharge) or keep recording — anything paid in 3+ months shows up here automatically.</div></td></tr></tbody>';
+}
+
+let yData = { inc: [], exp: [] };
+function renderYear() {
+  const y = cur.y, L = txns.filter(t => t.date.startsWith(y + '-')); const inc = Array(12).fill(0), exp = Array(12).fill(0);
+  for (const t of L) (t.type === 'income' ? inc : exp)[+t.date.slice(5, 7) - 1] += t.amount; yData = { inc, exp };
+  const i = tot(L, 'income'), x = tot(L, 'expense'), mc = y === now.getFullYear() ? now.getMonth() + 1 : 12;
+  $('#ytitle').textContent = y + ' — the year so far';
+  $('#ylead').innerHTML = [['Income', inr(i)], ['Expenses', inr(x)], ['Saved', (i - x < 0 ? '−' : '') + inr(Math.abs(i - x))], ['Avg monthly spend', inr(x / mc)]].map(([k, v]) => `<div><small>${k}</small><span class="num">${v}</span></div>`).join('');
+  const by = {}; for (const t of L) if (t.type === 'expense') by[t.cat] = (by[t.cat] || 0) + t.amount; const e = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  $('#ycat').innerHTML = e.length ? '<thead><tr><th>Category</th><th class="n">Total</th><th class="n">Share</th><th class="n">Per month</th></tr></thead><tbody>' + e.map(([c, v]) => `<tr><td>${esc(c)}</td><td class="n"><b>${inr(v)}</b></td><td class="n">${Math.round(v / x * 100)}%</td><td class="n">${inr(v / mc)}</td></tr>`).join('') + '</tbody>' : '<tbody><tr><td><div class="empty">No expenses recorded in ' + y + '.</div></td></tr></tbody>';
+  drawYear();
+}
+const ych = $('#ych');
+function drawYear() {
+  const W = ych.clientWidth, H = ych.clientHeight; if (!W || !H) return; const { inc, exp } = yData; if (!inc.length) return;
+  const max = Math.max(1, ...inc, ...exp); const sm = W < 520, pl = sm ? 6 : 56, pb = 26, pt = 10, cw = (W - pl - 6) / 12, bw = Math.max(3, Math.min(22, cw * .34)); const sy = v => pt + (H - pt - pb) * (1 - v / max); let s = '';
+  for (let k = 0; k <= 4; k++) { const v = max * k / 4, y = sy(v); s += `<line x1="${pl}" x2="${W}" y1="${y}" y2="${y}" stroke="var(--line)"/>`; if (!sm) s += `<text x="${pl - 8}" y="${y + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${cmp(v)}</text>`; }
+  for (let m = 0; m < 12; m++) { const cx = pl + m * cw + cw / 2; if (inc[m]) s += `<rect x="${cx - bw - 1}" y="${sy(inc[m])}" width="${bw}" height="${H - pb - sy(inc[m])}" rx="3" fill="var(--acc)"><title>${MN[m]} income ${inr(inc[m])}</title></rect>`; if (exp[m]) s += `<rect x="${cx + 1}" y="${sy(exp[m])}" width="${bw}" height="${H - pb - sy(exp[m])}" rx="3" fill="var(--ink)"><title>${MN[m]} expenses ${inr(exp[m])}</title></rect>`; s += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">${sm ? MN[m][0] : MN[m]}</text>`; }
+  ych.innerHTML = s;
+}
+const ro = new ResizeObserver(drawYear); ro.observe(ych);
+
+function renderReceipts() {
+  const p = $('#rper').value; const L = txns.filter(t => t.receipt && inPer(t, p)).sort((a, b) => b.date.localeCompare(a.date));
+  $('#rgrid').innerHTML = L.length ? L.map(t => `<button type="button" class="rc tx-open" data-id="${esc(t.id)}"><span class="im"><img data-rid="${esc(t.receipt.id)}" alt=""></span><div class="c"><b>${inr2(t.amount)}</b><span>${esc(t.desc || t.cat)}</span><small>${esc(dlabel(t.date))} · ${esc(t.cat)}</small></div></button>`).join('') : '<div class="empty">No receipts for this period. Attach a photo when adding a transaction, or use <b>Scan receipt</b>.</div>';
+  fillImgs($('#rgrid'));
+}
+
+const VIEWS = ['month', 'txns', 'recurring', 'year', 'receipts'];
+function view() { const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'month'; for (const n of VIEWS) $('#v-' + n).hidden = n !== v; $$('#nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + v)); return v; }
+function render() { $('#ml').textContent = MN[cur.m] + ' ' + cur.y; const v = view(); ({ month: renderMonth, txns: renderTxns, recurring: renderRec, year: renderYear, receipts: renderReceipts })[v](); }
+addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+$('#pm').onclick = () => { cur.m--; if (cur.m < 0) { cur.m = 11; cur.y--; } render(); };
+$('#nm').onclick = () => { cur.m++; if (cur.m > 11) { cur.m = 0; cur.y++; } render(); };
+['#q', '#fper', '#ftype', '#fcat'].forEach(s => $(s).addEventListener('input', renderTxns)); $('#rper').onchange = renderReceipts;
+$('#fcat').innerHTML += [...CATS.expense, ...CATS.income].map(c => `<option>${esc(c)}</option>`).join('');
+
+/* ---------- form ---------- */
+let edit = null, ftype = 'expense', pend = null, dropR = false;
+$('#ffile').accept = 'image/*';
+function fillCats(sel) { $('#fcatsel').innerHTML = '<option value="">Auto (best guess)</option>' + CATS[ftype].map(c => `<option>${esc(c)}</option>`).join(''); $('#fcatsel').value = sel && CATS[ftype].includes(sel) ? sel : ''; }
+function setType(t, keep) { ftype = t; $$('.seg button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); fillCats(keep); hint(); }
+function hint() { const d = $('#fdesc').value; $('#fhint').textContent = !$('#fcatsel').value && d.trim() ? 'Will file under: ' + guess(d, ftype) : ''; }
+function rPrev() {
+  const r = $('#rprev'); const has = pend || (edit?.receipt && !dropR); $('#frm-r').hidden = !has; $('#fscan').hidden = !pend;
+  if (pend) { r.innerHTML = ''; const im = new Image(); im.alt = 'Receipt preview'; im.src = pend; r.append(im); }
+  else if (has) { r.innerHTML = `<img data-rid="${esc(edit.receipt.id)}" alt="Receipt">`; fillImgs(r); }
+  else r.textContent = 'No receipt attached';
+}
+function openForm(id, type, pick) {
+  edit = id ? txns.find(t => t.id === id) : null; pend = null; dropR = false; const today = todayS();
+  $('#ftitle').textContent = edit ? 'Edit transaction' : 'Add transaction'; $('#famt').value = edit ? edit.amount : ''; $('#fdate').value = edit ? edit.date : (ymS() === today.slice(0, 7) ? today : ymS() + '-01');
+  $('#fdesc').value = edit?.desc || ''; $('#fnote').value = edit?.note || ''; $('#fmode').value = edit?.mode || 'UPI'; $('#frec').value = edit?.rec || ''; setType(edit?.type || type || 'expense', edit?.cat);
+  $('#fdel').hidden = !edit; $('#fdel').textContent = 'Delete'; $('#ferr').textContent = ''; $('#ffile').value = ''; rPrev();
+  if ($('#ov').hidden) history.pushState({ sheet: 1 }, '', location.href);
+  $('#ov').hidden = false; document.body.style.overflow = 'hidden';
+  if (pick) $('#ffile').click(); else if (!NATIVE) setTimeout(() => $('#famt').focus(), 50);
+}
+function closeForm(fromPop) { if ($('#ov').hidden) return; $('#ov').hidden = true; document.body.style.overflow = ''; if (!fromPop && history.state?.sheet) history.back(); }
+addEventListener('popstate', () => closeForm(true));
+document.addEventListener('click', e => { const t = e.target.closest('.tx,.tx-open'); if (t) openForm(t.dataset.id); const a = e.target.closest('[data-add]'); if (a) openForm(null, a.dataset.add); });
+$('#fab').onclick = () => openForm(null, 'expense'); $('#scanTop').onclick = () => openForm(null, 'expense', true);
+$$('.seg button').forEach(b => b.onclick = () => setType(b.dataset.t)); $('#fdesc').oninput = hint; $('#fcatsel').onchange = hint;
+$('#fcancel').onclick = () => closeForm(); $('#ov').addEventListener('click', e => { if (e.target.id === 'ov') closeForm(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeForm(); });
+
+// Shrink a photo to a JPEG data URL that fits comfortably in one Firestore document (< ~700 KB).
+async function shrink(f) {
+  const u = URL.createObjectURL(f), im = new Image();
+  try { await new Promise((r, j) => { im.onload = r; im.onerror = j; im.src = u; }); } finally { setTimeout(() => URL.revokeObjectURL(u), 1000); }
+  let side = 1400, q = .78, out = '';
+  for (let i = 0; i < 6; i++) {
+    const s = Math.min(1, side / Math.max(im.naturalWidth, im.naturalHeight)); const c = document.createElement('canvas');
+    c.width = Math.round(im.naturalWidth * s); c.height = Math.round(im.naturalHeight * s); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+    out = c.toDataURL('image/jpeg', q); if (out.length < 700000) return out; side *= .8; q = Math.max(.5, q - .08);
+  }
+  return out.length < 950000 ? out : '';
+}
+$('#ffile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return; $('#ferr').textContent = 'Preparing photo…';
+  try { pend = await shrink(f); if (!pend) throw 0; } catch { pend = null; $('#ferr').textContent = 'Could not open that photo. Try another one.'; return; }
+  dropR = false; $('#ferr').textContent = ''; rPrev(); if (!$('#famt').value) scan();
+};
+$('#frm-r').onclick = () => { pend = null; dropR = true; $('#ffile').value = ''; rPrev(); };
+
+/* ---------- on-device receipt reading (Tesseract OCR, free) ---------- */
+let ocrWorker = null;
+function loadScript(src) { return new Promise((r, j) => { const s = document.createElement('script'); s.src = src; s.onload = r; s.onerror = j; document.head.append(s); }); }
+async function getWorker() {
+  if (ocrWorker) return ocrWorker;
+  if (!window.Tesseract) await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js');
+  ocrWorker = await window.Tesseract.createWorker('eng'); return ocrWorker;
+}
+const num = s => parseFloat(String(s).replace(/,/g, ''));
+function parseReceipt(text) {
+  const lines = text.split(/\n/).map(l => l.trim()).filter(Boolean); const out = {};
+  const amtRe = /(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+\.\d{2}|\d{2,7})/g;
+  const keyRe = /(grand\s*total|net\s*(amount|payable|total)|total\s*(amount|payable|due)|amount\s*(payable|paid|due)|bill\s*amount|to\s*pay|\btotal\b|\bamount\b|\bamt\b|\bnet\b)/i;
+  let best = 0;
+  for (const l of lines) if (keyRe.test(l) && !/sub\s*total|total\s*(qty|items?)|saving/i.test(l)) for (const m of l.match(amtRe) || []) { const v = num(m); if (v > best && v < 1e7) best = v; }
+  if (!best) for (const l of lines) for (const m of l.match(/\d{1,3}(?:,\d{2,3})*\.\d{2}/g) || []) { const v = num(m); if (v > best && v < 1e7) best = v; }
+  if (best) out.amount = Math.round(best * 100) / 100;
+  const t = text.replace(/\s+/g, ' ');
+  let m = t.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/);
+  if (m) { let [, d, mo, y] = m.map(Number); if (y < 100) y += 2000; if (mo > 12 && d <= 12) [d, mo] = [mo, d]; if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && y > 2000 && y < 2100) out.date = y + '-' + pad(mo) + '-' + pad(d); }
+  else if ((m = t.match(/\b(\d{1,2})[\s\-]?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s\-,]*(\d{2,4})\b/i))) { let y = +m[3]; if (y < 100) y += 2000; out.date = y + '-' + pad(MN.findIndex(x => x.toLowerCase() === m[2].toLowerCase()) + 1) + '-' + pad(+m[1]); }
+  const name = lines.find(l => /[a-z]{3,}/i.test(l) && !/tax\s*invoice|invoice|receipt|bill\s*no|gstin|gst|phone|ph[:.]|mob|date|cash\s*memo|welcome|^\W*$/i.test(l));
+  if (name) out.merchant = name.replace(/[^\w &.'-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  out.cat = guess(text, 'expense');
+  return out;
+}
+async function scan() {
+  if (!pend) return; const b = $('#fscan'); b.disabled = true; $('#ferr').textContent = 'Reading the receipt… (first time takes ~20 seconds)';
+  try {
+    const w = await getWorker(); const { data } = await w.recognize(pend); const r = parseReceipt(data.text || '');
+    let got = 0;
+    if (r.amount) { $('#famt').value = r.amount; got++; }
+    if (r.date) { $('#fdate').value = r.date; got++; }
+    if (r.merchant && !$('#fdesc').value) { $('#fdesc').value = r.merchant; got++; }
+    if (r.cat && r.cat !== 'Other' && ftype === 'expense' && !$('#fcatsel').value) $('#fcatsel').value = r.cat;
+    hint(); $('#ferr').textContent = got ? 'Filled from the receipt — please check the amount before saving.' : 'Could not read this receipt clearly. Fill it in by hand.';
+  } catch { $('#ferr').textContent = 'Receipt reading needs internet the first time. Fill it in by hand or try again.'; }
+  b.disabled = false;
+}
+$('#fscan').onclick = scan;
+
+$('#frm').onsubmit = async e => {
+  e.preventDefault(); const amount = +$('#famt').value; if (!(amount > 0)) { $('#ferr').textContent = 'Enter an amount above zero.'; return; }
+  if (!col) { $('#ferr').textContent = 'Not signed in.'; return; }
+  const desc = $('#fdesc').value.trim(), chosen = $('#fcatsel').value, cat = chosen || guess(desc, ftype); const sv = $('#fsave'); sv.disabled = true;
+  try {
+    let receipt = dropR ? null : (edit?.receipt || null);
+    if (pend) { const rref = doc(rcol); const w = setDoc(rref, { data: pend, ts: Date.now() }); imgCache.set(rref.id, Promise.resolve(pend)); receipt = { id: rref.id, ct: 'image/jpeg' }; w.catch(() => toast('Receipt photo could not be saved.')); }
+    if (edit?.receipt && (dropR || pend)) deleteDoc(doc(rcol, edit.receipt.id)).catch(() => {});
+    const data = { type: ftype, amount: Math.round(amount * 100) / 100, date: $('#fdate').value || todayS(), desc, cat, mode: $('#fmode').value, note: $('#fnote').value.trim(), rec: $('#frec').value, receipt, ts: edit?.ts || Date.now() };
+    const ref = edit ? doc(col, edit.id) : doc(col);
+    // Firestore applies writes locally at once and syncs when online, so don't wait for the server.
+    setDoc(ref, data).catch(err => toast(err?.code === 'resource-exhausted' ? 'Free storage limit reached.' : 'Saving failed — check your connection.'));
+    const k = keyOf(desc); if (chosen && k && rules[ftype + ':' + k] !== chosen) { rules = { ...rules, [ftype + ':' + k]: chosen }; setDoc(bookRef, { rules }, { merge: true }).catch(() => {}); }
+    const wasEdit = !!edit; closeForm(); toast(wasEdit ? 'Updated' : 'Saved ' + inr2(data.amount) + ' · ' + cat);
+  } catch (err) { $('#ferr').textContent = err?.message || 'Could not save. Try again.'; }
+  sv.disabled = false;
+};
+$('#fdel').onclick = async () => {
+  const b = $('#fdel'); if (b.textContent === 'Delete') { b.textContent = 'Tap again to delete'; return; }
+  const t = edit; closeForm(); const { id, ...d } = t;
+  deleteDoc(doc(col, id)).catch(() => toast('Could not delete. Try again.'));
+  toast('Deleted ' + inr2(t.amount), () => setDoc(doc(col, id), d));
+};
+
+/* ---------- export ---------- */
+$('#exp').onclick = async () => {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"'; const L = [...txns].sort((a, b) => a.date.localeCompare(b.date));
+  const csv = ['Date,Type,Amount,Category,Description,Paid by,Repeats,Note,Receipt'].concat(L.map(t => [t.date, t.type, t.amount, t.cat, t.desc, t.mode, t.rec, t.note, t.receipt ? 'yes' : ''].map(q).join(','))).join('\n');
+  if (!NATIVE) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'hisab-' + todayS() + '.csv'; document.body.append(a); a.click(); a.remove(); return; }
+  try { await navigator.clipboard.writeText(csv); toast('CSV copied — paste into Excel or WhatsApp. On computer it downloads as a file.'); } catch { toast('Open Hisab on your computer to download the CSV file.'); }
+};
+
+/* ---------- Firebase: sign in + live data ---------- */
+const configured = !Object.values(firebaseConfig).some(v => String(v).includes('PASTE'));
+const show = who => { $('#boot')?.remove(); $('#login').hidden = who !== 'login'; $('#appw').hidden = who !== 'app'; };
+let auth = null, fs = null;
+if (configured) {
+  const app = initializeApp(firebaseConfig);
+  auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
+  try { fs = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
+  catch { fs = initializeFirestore(app, {}); }
+}
+let signup = false;
+const errText = c => ({ 'auth/invalid-credential': 'Email or password is wrong.', 'auth/wrong-password': 'Email or password is wrong.', 'auth/user-not-found': 'No account with this email — create one.', 'auth/email-already-in-use': 'This email already has an account — sign in instead.', 'auth/weak-password': 'Use at least 6 characters.', 'auth/invalid-email': 'That email address looks wrong.', 'auth/network-request-failed': 'No internet connection.', 'auth/too-many-requests': 'Too many tries. Wait a few minutes.' }[c] || 'Something went wrong. Try again.');
+$('#lswap').onclick = () => { signup = !signup; $('#ltitle').textContent = signup ? 'Create your account' : 'Sign in'; $('#lgo').textContent = signup ? 'Create account' : 'Sign in'; $('#lswap').textContent = signup ? 'Already have an account? Sign in' : 'New here? Create an account'; $('#lpass').autocomplete = signup ? 'new-password' : 'current-password'; $('#lerr').textContent = ''; };
+$('#lform').onsubmit = async e => {
+  e.preventDefault(); if (!auth) return; const b = $('#lgo'); b.disabled = true; $('#lerr').textContent = '';
+  try { const em = $('#lemail').value.trim(), pw = $('#lpass').value; await (signup ? createUserWithEmailAndPassword(auth, em, pw) : signInWithEmailAndPassword(auth, em, pw)); }
+  catch (err) { $('#lerr').textContent = errText(err?.code); }
+  b.disabled = false;
+};
+$('#lforgot').onclick = async () => { const em = $('#lemail').value.trim(); if (!em) { $('#lerr').textContent = 'Type your email above first.'; return; } try { await sendPasswordResetEmail(auth, em); $('#lerr').textContent = 'Password reset link sent to ' + em + '.'; } catch (err) { $('#lerr').textContent = errText(err?.code); } };
+$('#out').onclick = () => { if (auth) signOut(auth); };
+
+function startData(uid) {
+  unsub.forEach(f => f()); unsub = []; txns = []; rules = {}; imgCache.clear();
+  bookRef = doc(fs, 'users', uid); col = collection(bookRef, 'txns'); rcol = collection(bookRef, 'receipts');
+  st('Loading your records…'); const tm = setTimeout(() => st('Offline — showing what is saved on this device. Changes will sync when you are back online.'), 10000);
+  unsub.push(onSnapshot(bookRef, s => { rules = (s.exists() && s.data().rules) || {}; }, () => {}));
+  unsub.push(onSnapshot(col, { includeMetadataChanges: true }, s => {
+    txns = s.docs.map(d => { const x = d.data(); return { id: d.id, type: x.type === 'income' ? 'income' : 'expense', amount: +x.amount || 0, date: /^\d{4}-\d\d-\d\d$/.test(x.date || '') ? x.date : todayS(), desc: String(x.desc || ''), cat: String(x.cat || 'Other'), mode: String(x.mode || 'UPI'), note: String(x.note || ''), rec: FM[x.rec] ? x.rec : '', receipt: x.receipt?.id ? { id: String(x.receipt.id), ct: String(x.receipt.ct || '') } : null, ts: +x.ts || 0 }; });
+    if (!s.metadata.fromCache) { clearTimeout(tm); st(''); }
+    render();
+  }, () => { clearTimeout(tm); st('Could not load your records right now.'); }));
+  render();
+}
+
+if (!configured) { show('login'); $('#lerr').textContent = 'App is not connected to Firebase yet (firebase-config.js).'; $('#lgo').disabled = true; }
+else onAuthStateChanged(auth, u => {
+  if (u) { show('app'); startData(u.uid); }
+  else { unsub.forEach(f => f()); unsub = []; col = null; txns = []; show('login'); }
+});

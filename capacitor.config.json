@@ -1,0 +1,8 @@
+{
+  "appId": "com.anshenterprises.hisab",
+  "appName": "Hisab",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#ffffff"
+  }
+}

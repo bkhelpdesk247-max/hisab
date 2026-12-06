@@ -1,0 +1,19 @@
+{
+  "name": "hisab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hisab - personal income and expense tracker with receipts",
+  "scripts": {
+    "build": "esbuild src/app.js --bundle --minify --format=esm --target=es2020 --outfile=www/app.js",
+    "dev": "esbuild src/app.js --bundle --format=esm --outfile=www/app.js --servedir=www"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.1.0",
+    "@capacitor/core": "9.1.0",
+    "firebase": "13.4.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.1.0",
+    "esbuild": "0.28.2"
+  }
+}
