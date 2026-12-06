@@ -317,18 +317,33 @@ function parseQuick(raw) {
   const off = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   const dw = [[W('aaj|today|आज'), 0], [W('kal|yesterday|कल'), 1], [W('parso|parson|parsoon|day before yesterday|परसों|परसो'), 2]];
   for (const [r, n] of dw) if (r.test(s)) { out.date = off(n); s = s.replace(r, ' '); break; }
-  if ((m = s.match(/(\d{1,2})\s*(?:tarikh|tareekh|tarik|tarakh|date|तारीख|तारीख़)/i))) {
+  // "5 December", "5th dec 2026", "December 5", "5 दिसंबर"
+  const MON = 'jan|january|janvari|जनवरी|feb|february|farvari|फरवरी|mar|march|मार्च|apr|april|अप्रैल|may|mai|मई|jun|june|जून|jul|july|जुलाई|aug|august|agast|अगस्त|sep|sept|september|सितंबर|सितम्बर|oct|october|अक्टूबर|nov|november|नवंबर|नवम्बर|dec|december|दिसंबर|दिसम्बर';
+  const monIdx = w => { w = w.toLowerCase(); const g = [['jan', 'जन'], ['feb', 'far', 'फर'], ['mar', 'मा'], ['apr', 'अप'], ['may', 'mai', 'मई'], ['jun', 'जून'], ['jul', 'जुल'], ['aug', 'aga', 'अग'], ['sep', 'सित'], ['oct', 'अक'], ['nov', 'नव'], ['dec', 'दिस']]; return g.findIndex(a => a.some(p => w.startsWith(p))); };
+  let dm = s.match(new RegExp('(?:^|\\s)(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?(' + MON + ')(?=$|\\s|[,.])\\s*,?\\s*(20\\d\\d)?', 'i')), dd, mi, yy;
+  if (dm) { dd = +dm[1]; mi = monIdx(dm[2]); yy = dm[3] ? +dm[3] : 0; }
+  else if ((dm = s.match(new RegExp('(?:^|\\s)(' + MON + ')\\s+(\\d{1,2})(?:st|nd|rd|th)?(?=$|\\s|[,.])\\s*,?\\s*(20\\d\\d)?', 'i')))) { mi = monIdx(dm[1]); dd = +dm[2]; yy = dm[3] ? +dm[3] : 0; }
+  if (dm && mi >= 0 && dd >= 1 && dd <= 31) {
+    const t = new Date(); if (!yy) { yy = t.getFullYear(); if (new Date(yy, mi, dd) > t) yy--; }
+    out.date = yy + '-' + pad(mi + 1) + '-' + pad(Math.min(dd, new Date(yy, mi + 1, 0).getDate())); s = s.replace(dm[0], ' ');
+  }
+  if (dm) { /* date already found */ } else if ((m = s.match(/(\d{1,2})\s*(?:tarikh|tareekh|tarik|tarakh|date|तारीख|तारीख़)/i))) {
     const d = +m[1]; if (d >= 1 && d <= 31) { const t = new Date(); let y = t.getFullYear(), mo = t.getMonth(); if (d > t.getDate()) { mo--; if (mo < 0) { mo = 11; y--; } } out.date = y + '-' + pad(mo + 1) + '-' + pad(Math.min(d, new Date(y, mo + 1, 0).getDate())); s = s.replace(m[0], ' '); }
   } else if ((m = s.match(/(?:^|\s)(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?(?=\s)/))) {
     let [d, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : new Date().getFullYear()]; if (y < 100) y += 2000;
     if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) { out.date = y + '-' + pad(mo) + '-' + pad(d); s = s.replace(m[0], ' '); }
   }
   // amount: biggest number, with hazar / lakh / sau / k
-  let best = 0, bestTxt = '';
+  const cands = [];
   for (const a of s.matchAll(/(\d+(?:\.\d+)?)\s*(k|hazaar|hazar|hajar|hajaar|thousand|हजार|हज़ार|lakh|lac|lakhs|लाख|sau|so|hundred|सौ)?(?=$|\s|[,.!?])/gi)) {
     const u = (a[2] || '').toLowerCase(); const mult = /^(k|haz|haj|thou|हज)/.test(u) ? 1000 : /^(lak|lac|ला)/.test(u) ? 1e5 : /^(sau|so|hun|सौ)$/.test(u) ? 100 : 1;
-    const v = parseFloat(a[1]) * mult; if (v > best) { best = v; bestTxt = a[0]; }
+    const v = parseFloat(a[1]) * mult, before = s.slice(Math.max(0, a.index - 8), a.index), after = s.slice(a.index + a[0].length, a.index + a[0].length + 12);
+    const money = /(rs\.?|inr|₹)\s*$/i.test(before) || /^\s*(rs|rupa|rupe|rupi|rupy|rupp|रुप|₹|\/-)/i.test(after);
+    const yearLike = !mult || mult === 1 ? (v >= 2000 && v <= 2099 && Number.isInteger(v)) : false;
+    cands.push({ v, txt: a[0], money, yearLike });
   }
+  const pool = cands.some(c => c.money) ? cands.filter(c => c.money) : cands.some(c => !c.yearLike) ? cands.filter(c => !c.yearLike) : cands;
+  const top = pool.sort((x, y) => y.v - x.v)[0]; let best = top?.v || 0, bestTxt = top?.txt || '';
   if (best) { out.amount = Math.round(best * 100) / 100; s = s.replace(bestTxt, ' '); }
   // income or expense, payment mode
   if (R_INCOME.test(s)) out.type = 'income'; R_INCOME.lastIndex = 0;
@@ -354,6 +369,14 @@ function qPreview() {
 $('#qin').addEventListener('input', qPreview);
 window.hisabParse = parseQuick;
 function quickSave(text) {
+  const parts = String(text).split(/\s*(?:,|;|\saur\s|\sand\s|\sऔर\s|\sphir\s)\s*/i).map(x => x.trim()).filter(Boolean);
+  if (parts.length > 1 && parts.every(x => parseQuick(x).amount)) {
+    const shared = parseQuick(text); // a date or mode said once applies to all parts
+    const refs = parts.map(x => { const p = parseQuick(x); if (p.date === todayS()) p.date = shared.date; if (!R_MODES.some(([r]) => { r.lastIndex = 0; const h = r.test(x); r.lastIndex = 0; return h; })) p.mode = shared.mode; if (p.catNew) p.cat = addCustom(p.type, p.cat); const ref = doc(col); setDoc(ref, { type: p.type, amount: p.amount, date: p.date, desc: p.desc, cat: p.cat, mode: p.mode, note: '', rec: '', receipt: null, ts: Date.now(), via: 'quick' }).catch(() => toast('Saving failed — check your connection.')); return [ref, p]; });
+    $('#qin').value = ''; $('#qprev').innerHTML = '';
+    toast(`Saved ${refs.length} entries · ${inr2(refs.reduce((t, [, p]) => t + p.amount, 0))}`, () => refs.forEach(([r]) => deleteDoc(r)));
+    return;
+  }
   const p = parseQuick(text); if (!p.amount) { openForm(null, p.type, false, { ...p, desc: p.desc }); return; }
   if (!col) { toast('Not signed in.'); return; }
   if (p.catNew) p.cat = addCustom(p.type, p.cat);
