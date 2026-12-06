@@ -36,6 +36,8 @@ jobs:
         run: npx --yes @capacitor/assets generate --android --iconBackgroundColor '#b8f5d0' --iconBackgroundColorDark '#b8f5d0'
       - name: Sync
         run: npx cap sync android
+      - name: Use the same signing key every build (so updates install over the old app)
+        run: mkdir -p ~/.android && cp signing/debug.keystore ~/.android/debug.keystore
       - name: Build APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon --stacktrace
