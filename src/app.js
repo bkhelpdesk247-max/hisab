@@ -1,3 +1,4 @@
+import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import { initializeApp } from 'firebase/app';
 import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, deleteDoc, getDoc, onSnapshot } from 'firebase/firestore';
@@ -18,16 +19,48 @@ const CATS = {
   expense: ['Food & Dining', 'Groceries', 'Fuel & Transport', 'Shopping', 'Bills & Utilities', 'Phone & Internet', 'Rent', 'EMI & Loans', 'Insurance', 'Health', 'Education', 'Entertainment', 'Travel', 'Business Expense', 'Taxes & Fees', 'Personal Care', 'Gifts & Donations', 'Household', 'Other'],
   income: ['Salary', 'Business Income', 'Interest & Dividends', 'Rent Received', 'Refund', 'Other Income']
 };
-const KW = [[/swiggy|zomato|restaurant|cafe|dhaba|pizza|burger|biryani|domino|mcdonald|kfc|bakery|sweets|chai|food/, 'Food & Dining'], [/grocer|kirana|bigbasket|blinkit|zepto|dmart|d-mart|reliance fresh|vegetable|sabzi|milk|dairy|ration/, 'Groceries'], [/petrol|diesel|fuel|indian oil|iocl|hpcl|bharat petroleum|bpcl|uber|ola|rapido|metro|bus|auto|toll|fastag|parking|cng/, 'Fuel & Transport'], [/amazon|flipkart|myntra|meesho|ajio|nykaa|shopping|mall|cloth/, 'Shopping'], [/electric|bijli|bses|tata power|mseb|water bill|gas cylinder|lpg|indane|piped gas|maintenance/, 'Bills & Utilities'], [/jio|airtel|vodafone|\bvi\b|bsnl|broadband|wifi|recharge|internet|dth|tata play/, 'Phone & Internet'], [/\brent\b|landlord/, 'Rent'], [/emi|loan|credit card bill/, 'EMI & Loans'], [/insurance|\blic\b|premium|policy/, 'Insurance'], [/medic|pharma|chemist|hospital|doctor|clinic|apollo|lab test|dental/, 'Health'], [/school|college|tuition|fee|course|books|coaching/, 'Education'], [/netflix|prime video|hotstar|spotify|movie|pvr|inox|youtube/, 'Entertainment'], [/irctc|train|flight|indigo|air india|makemytrip|hotel|oyo|goibibo/, 'Travel'], [/gst|income tax|\btds\b|challan|stamp|court|fine|bank charge/, 'Taxes & Fees'], [/salon|parlour|barber|spa|gym/, 'Personal Care'], [/donation|temple|gurudwara|church|mandir|gift|shagun/, 'Gifts & Donations'], [/wheat|raw material|labour|mill|machine|repair|transport charge|freight|packing|bardana|godown/, 'Business Expense'], [/furniture|utensil|appliance|plumber|electrician|carpenter|cleaning|maid/, 'Household']];
-const KWI = [[/salary|payroll|wages/, 'Salary'], [/interest|dividend|\bfd\b/, 'Interest & Dividends'], [/rent/, 'Rent Received'], [/refund|cashback|reversal/, 'Refund'], [/sale|sales|atta|choker|customer|business|invoice|order/, 'Business Income']];
+const KW = [
+  [/swiggy|zomato|restaurant|cafe|dhaba|pizza|burger|biryani|domino|mcdonald|kfc|bakery|sweets|mithai|chai|samosa|nashta|khana|lunch|dinner|breakfast|food|खाना|नाश्ता|चाय|समोसा|मिठाई|होटल में खाना|रेस्टोरेंट/, 'Food & Dining'],
+  [/grocer|kirana|bigbasket|blinkit|zepto|dmart|d-mart|reliance fresh|vegetable|sabji|sabzi|subzi|doodh|milk|dairy|ration|anda|eggs|dal|chawal|fruit|phal|किराना|सब्जी|सब्ज़ी|दूध|राशन|अंडे|दाल|चावल|फल/, 'Groceries'],
+  [/petrol|diesel|fuel|indian oil|iocl|hpcl|bharat petroleum|bpcl|uber|ola|rapido|metro|bus|auto|toll|fastag|parking|cng|पेट्रोल|डीजल|डीज़ल|ऑटो|बस|टोल|पार्किंग/, 'Fuel & Transport'],
+  [/amazon|flipkart|myntra|meesho|ajio|nykaa|shopping|mall|cloth|kapde|kapda|joote|chappal|कपड़े|कपड़ा|जूते|चप्पल|शॉपिंग/, 'Shopping'],
+  [/electric|bijli|bses|tata power|mseb|water bill|paani ka bill|gas cylinder|lpg|indane|piped gas|maintenance|बिजली|पानी का बिल|गैस|सिलेंडर/, 'Bills & Utilities'],
+  [/jio|airtel|vodafone|\bvi\b|bsnl|broadband|wifi|recharge|internet|dth|tata play|mobile bill|रिचार्ज|मोबाइल|इंटरनेट|वाईफाई/, 'Phone & Internet'],
+  [/\brent\b|landlord|kiraya|kiraaya|bhada|किराया|भाड़ा|भाडा/, 'Rent'],
+  [/emi|loan|kist|credit card bill|किस्त|लोन/, 'EMI & Loans'],
+  [/insurance|\blic\b|premium|policy|bima|बीमा|पॉलिसी/, 'Insurance'],
+  [/medic|pharma|chemist|hospital|doctor|clinic|apollo|lab test|dental|dawai|dawa|davai|dava|दवाई|दवा|डॉक्टर|डाक्टर|अस्पताल|जांच/, 'Health'],
+  [/school|college|tuition|fees|fee\b|course|books|kitab|coaching|स्कूल|कॉलेज|फीस|ट्यूशन|किताब|कोचिंग/, 'Education'],
+  [/netflix|prime video|hotstar|spotify|movie|picture|pvr|inox|youtube|फिल्म|मूवी/, 'Entertainment'],
+  [/irctc|train|flight|indigo|air india|makemytrip|hotel|oyo|goibibo|ticket|ट्रेन|टिकट|होटल|फ्लाइट/, 'Travel'],
+  [/gst|income tax|\btds\b|challan|stamp|court|fine|bank charge|टैक्स|चालान|जीएसटी/, 'Taxes & Fees'],
+  [/salon|parlour|parlor|barber|nai\b|hair ?cut|spa|gym|नाई|पार्लर|जिम/, 'Personal Care'],
+  [/donation|daan|temple|gurudwara|church|mandir|gift|shagun|दान|मंदिर|गुरुद्वारा|शगुन|गिफ्ट/, 'Gifts & Donations'],
+  [/wheat|gehu|gehun|raw material|labour|mazdoor|majdoor|mazduri|mill|chakki|machine|repair|transport charge|freight|packing|bardana|bori|godown|गेहूं|गेहूँ|मजदूर|मजदूरी|चक्की|बोरी|बारदाना|मशीन|मरम्मत|भाड़ा गाड़ी/, 'Business Expense'],
+  [/furniture|utensil|bartan|appliance|plumber|electrician|mistri|carpenter|cleaning|maid|kaamwali|bai\b|बर्तन|मिस्त्री|प्लंबर|कामवाली|सफाई/, 'Household']
+];
+const KWI = [[/salary|payroll|wages|tankhwah|tankha|सैलरी|तनख्वाह|वेतन/, 'Salary'], [/interest|dividend|\bfd\b|byaj|ब्याज/, 'Interest & Dividends'], [/rent|kiraya|किराया/, 'Rent Received'], [/refund|cashback|reversal|वापस/, 'Refund'], [/sale|sales|bikri|atta|aata|choker|chokar|customer|business|invoice|order|आटा|चोकर|बिक्री|ग्राहक/, 'Business Income']];
 const keyOf = d => String(d || '').toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2).slice(0, 2).join(' ');
 const FM = { weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12 };
 
-let txns = [], rules = {}, col = null, rcol = null, bookRef = null, unsub = [];
+let txns = [], rules = {}, custom = { expense: [], income: [] }, col = null, rcol = null, bookRef = null, unsub = [];
 let cur = { y: now.getFullYear(), m: now.getMonth() };
-function guess(desc, type) { const k = keyOf(desc); if (k && rules[type + ':' + k]) return rules[type + ':' + k]; const d = String(desc || '').toLowerCase(); for (const [r, c] of (type === 'income' ? KWI : KW)) if (r.test(d)) return c; return type === 'income' ? 'Other Income' : 'Other'; }
+const allCats = type => [...new Set([...CATS[type], ...(custom[type] || []), ...txns.filter(t => t.type === type).map(t => t.cat)])];
+const findCat = (name, type) => { const n = String(name || '').trim().toLowerCase(); return n ? allCats(type).find(c => c.toLowerCase() === n) || '' : ''; };
+function addCustom(type, name) {
+  name = String(name).trim().replace(/\s+/g, ' ').slice(0, 40); if (!name || findCat(name, type)) return findCat(name, type) || name;
+  custom = { ...custom, [type]: [...(custom[type] || []), name] }; if (bookRef) setDoc(bookRef, { cats: custom }, { merge: true }).catch(() => {}); refreshCatFilter(); return name;
+}
+function guess(desc, type) {
+  const k = keyOf(desc); if (k && rules[type + ':' + k]) return rules[type + ':' + k];
+  const d = ' ' + String(desc || '').toLowerCase() + ' ';
+  for (const c of custom[type] || []) if (c.length > 2 && d.includes(c.toLowerCase())) return c;
+  for (const [r, c] of (type === 'income' ? KWI : KW)) if (r.test(d)) return c;
+  return type === 'income' ? 'Other Income' : 'Other';
+}
+function refreshCatFilter() { const f = $('#fcat'), v = f.value; f.innerHTML = '<option value="">All categories</option>' + [...new Set([...allCats('expense'), ...allCats('income')])].map(c => `<option>${esc(c)}</option>`).join(''); f.value = v; }
 const st = t => { $('#st').textContent = t || ''; };
-function toast(msg, undo) { const b = $('#toastBox'); b.innerHTML = '<div class="toast"><span></span>' + (undo ? '<button type="button">Undo</button>' : '') + '</div>'; b.querySelector('span').textContent = msg; if (undo) b.querySelector('button').onclick = () => { b.innerHTML = ''; undo(); }; clearTimeout(toast.t); toast.t = setTimeout(() => b.innerHTML = '', 6000); }
+function toast(msg, undo, editFn) { const b = $('#toastBox'); b.innerHTML = '<div class="toast"><span></span>' + (editFn ? '<button type="button" data-k="e">Edit</button>' : '') + (undo ? '<button type="button" data-k="u">Undo</button>' : '') + '</div>'; b.querySelector('span').textContent = msg; if (undo) b.querySelector('[data-k=u]').onclick = () => { b.innerHTML = ''; undo(); }; if (editFn) b.querySelector('[data-k=e]').onclick = () => { b.innerHTML = ''; editFn(); }; clearTimeout(toast.t); toast.t = setTimeout(() => b.innerHTML = '', 7000); }
 const ymS = () => cur.y + '-' + pad(cur.m + 1);
 const inPer = (t, p) => p === 'a' || (p === 'y' ? t.date.startsWith(cur.y + '-') : t.date.startsWith(ymS()));
 const tot = (arr, type) => arr.reduce((s, t) => s + (t.type === type ? t.amount : 0), 0);
@@ -127,34 +160,36 @@ addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
 $('#pm').onclick = () => { cur.m--; if (cur.m < 0) { cur.m = 11; cur.y--; } render(); };
 $('#nm').onclick = () => { cur.m++; if (cur.m > 11) { cur.m = 0; cur.y++; } render(); };
 ['#q', '#fper', '#ftype', '#fcat'].forEach(s => $(s).addEventListener('input', renderTxns)); $('#rper').onchange = renderReceipts;
-$('#fcat').innerHTML += [...CATS.expense, ...CATS.income].map(c => `<option>${esc(c)}</option>`).join('');
+refreshCatFilter();
 
 /* ---------- form ---------- */
 let edit = null, ftype = 'expense', pend = null, dropR = false;
 $('#ffile').accept = 'image/*';
-function fillCats(sel) { $('#fcatsel').innerHTML = '<option value="">Auto (best guess)</option>' + CATS[ftype].map(c => `<option>${esc(c)}</option>`).join(''); $('#fcatsel').value = sel && CATS[ftype].includes(sel) ? sel : ''; }
+function fillCats(sel) { $('#fcatin').value = sel || ''; $('#fsug').hidden = true; }
 function setType(t, keep) { ftype = t; $$('.seg button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); fillCats(keep); hint(); }
-function hint() { const d = $('#fdesc').value; $('#fhint').textContent = !$('#fcatsel').value && d.trim() ? 'Will file under: ' + guess(d, ftype) : ''; }
+function hint() { const d = $('#fdesc').value; $('#fhint').textContent = !$('#fcatin').value.trim() && d.trim() ? 'Will file under: ' + guess(d, ftype) : ''; }
 function rPrev() {
   const r = $('#rprev'); const has = pend || (edit?.receipt && !dropR); $('#frm-r').hidden = !has; $('#fscan').hidden = !pend;
   if (pend) { r.innerHTML = ''; const im = new Image(); im.alt = 'Receipt preview'; im.src = pend; r.append(im); }
   else if (has) { r.innerHTML = `<img data-rid="${esc(edit.receipt.id)}" alt="Receipt">`; fillImgs(r); }
   else r.textContent = 'No receipt attached';
 }
-function openForm(id, type, pick) {
-  edit = id ? txns.find(t => t.id === id) : null; pend = null; dropR = false; const today = todayS();
-  $('#ftitle').textContent = edit ? 'Edit transaction' : 'Add transaction'; $('#famt').value = edit ? edit.amount : ''; $('#fdate').value = edit ? edit.date : (ymS() === today.slice(0, 7) ? today : ymS() + '-01');
-  $('#fdesc').value = edit?.desc || ''; $('#fnote').value = edit?.note || ''; $('#fmode').value = edit?.mode || 'UPI'; $('#frec').value = edit?.rec || ''; setType(edit?.type || type || 'expense', edit?.cat);
+function openForm(id, type, pick, pre) {
+  edit = id ? txns.find(t => t.id === id) : null; const v = edit || pre || {}; pend = null; dropR = false; const today = todayS();
+  $('#ftitle').textContent = edit ? 'Edit transaction' : 'Add transaction'; $('#famt').value = v.amount || ''; $('#fdate').value = v.date || (ymS() === today.slice(0, 7) ? today : ymS() + '-01');
+  $('#fdesc').value = v.desc || ''; $('#fnote').value = v.note || ''; $('#fmode').value = v.mode || lastMode(); $('#frec').value = v.rec || ''; setType(v.type || type || 'expense', v.cat);
   $('#fdel').hidden = !edit; $('#fdel').textContent = 'Delete'; $('#ferr').textContent = ''; $('#ffile').value = ''; rPrev();
   if ($('#ov').hidden) history.pushState({ sheet: 1 }, '', location.href);
   $('#ov').hidden = false; document.body.style.overflow = 'hidden';
-  if (pick) $('#ffile').click(); else if (!NATIVE) setTimeout(() => $('#famt').focus(), 50);
+  if (pick) $('#ffile').click(); else if (!NATIVE && !v.amount) setTimeout(() => $('#famt').focus(), 50);
 }
+const lastMode = () => [...txns].sort((a, b) => b.ts - a.ts)[0]?.mode || 'UPI';
+
 function closeForm(fromPop) { if ($('#ov').hidden) return; $('#ov').hidden = true; document.body.style.overflow = ''; if (!fromPop && history.state?.sheet) history.back(); }
 addEventListener('popstate', () => closeForm(true));
 document.addEventListener('click', e => { const t = e.target.closest('.tx,.tx-open'); if (t) openForm(t.dataset.id); const a = e.target.closest('[data-add]'); if (a) openForm(null, a.dataset.add); });
 $('#fab').onclick = () => openForm(null, 'expense'); $('#scanTop').onclick = () => openForm(null, 'expense', true);
-$$('.seg button').forEach(b => b.onclick = () => setType(b.dataset.t)); $('#fdesc').oninput = hint; $('#fcatsel').onchange = hint;
+$$('.seg button').forEach(b => b.onclick = () => setType(b.dataset.t)); $('#fdesc').oninput = hint;
 $('#fcancel').onclick = () => closeForm(); $('#ov').addEventListener('click', e => { if (e.target.id === 'ov') closeForm(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeForm(); });
 
@@ -211,7 +246,7 @@ async function scan() {
     if (r.amount) { $('#famt').value = r.amount; got++; }
     if (r.date) { $('#fdate').value = r.date; got++; }
     if (r.merchant && !$('#fdesc').value) { $('#fdesc').value = r.merchant; got++; }
-    if (r.cat && r.cat !== 'Other' && ftype === 'expense' && !$('#fcatsel').value) $('#fcatsel').value = r.cat;
+    if (r.cat && r.cat !== 'Other' && ftype === 'expense' && !$('#fcatin').value) $('#fcatin').value = r.cat;
     hint(); $('#ferr').textContent = got ? 'Filled from the receipt — please check the amount before saving.' : 'Could not read this receipt clearly. Fill it in by hand.';
   } catch { $('#ferr').textContent = 'Receipt reading needs internet the first time. Fill it in by hand or try again.'; }
   b.disabled = false;
@@ -221,7 +256,7 @@ $('#fscan').onclick = scan;
 $('#frm').onsubmit = async e => {
   e.preventDefault(); const amount = +$('#famt').value; if (!(amount > 0)) { $('#ferr').textContent = 'Enter an amount above zero.'; return; }
   if (!col) { $('#ferr').textContent = 'Not signed in.'; return; }
-  const desc = $('#fdesc').value.trim(), chosen = $('#fcatsel').value, cat = chosen || guess(desc, ftype); const sv = $('#fsave'); sv.disabled = true;
+  const desc = $('#fdesc').value.trim(), typed = $('#fcatin').value.trim(), chosen = typed ? (findCat(typed, ftype) || addCustom(ftype, typed)) : '', cat = chosen || guess(desc, ftype); const sv = $('#fsave'); sv.disabled = true;
   try {
     let receipt = dropR ? null : (edit?.receipt || null);
     if (pend) { const rref = doc(rcol); const w = setDoc(rref, { data: pend, ts: Date.now() }); imgCache.set(rref.id, Promise.resolve(pend)); receipt = { id: rref.id, ct: 'image/jpeg' }; w.catch(() => toast('Receipt photo could not be saved.')); }
@@ -240,6 +275,121 @@ $('#fdel').onclick = async () => {
   const t = edit; closeForm(); const { id, ...d } = t;
   deleteDoc(doc(col, id)).catch(() => toast('Could not delete. Try again.'));
   toast('Deleted ' + inr2(t.amount), () => setDoc(doc(col, id), d));
+};
+
+/* ---------- category box: type, see matching suggestions, or create new ---------- */
+let sugIdx = -1;
+function showSug() {
+  const inp = $('#fcatin'), box = $('#fsug'), q = inp.value.trim().toLowerCase(); const list = allCats(ftype);
+  const starts = list.filter(c => c.toLowerCase().startsWith(q)), has = list.filter(c => !c.toLowerCase().startsWith(q) && c.toLowerCase().includes(q));
+  const items = [...starts, ...has].slice(0, 12).map(c => ({ c, add: false }));
+  if (q && !findCat(q, ftype)) items.push({ c: inp.value.trim(), add: true });
+  sugIdx = q && items.length ? 0 : -1;
+  box.innerHTML = items.map((it, i) => `<button type="button" role="option" class="${it.add ? 'add' : ''}${i === sugIdx ? ' on' : ''}" data-c="${esc(it.c)}">${it.add ? '+ New category: ' : ''}${esc(it.c)}</button>`).join('');
+  box.hidden = !items.length;
+}
+function pickSug(c) { $('#fcatin').value = c; $('#fsug').hidden = true; hint(); }
+$('#fcatin').addEventListener('focus', showSug);
+$('#fcatin').addEventListener('input', () => { showSug(); hint(); });
+$('#fcatin').addEventListener('blur', () => setTimeout(() => { $('#fsug').hidden = true; }, 180));
+$('#fsug').addEventListener('pointerdown', e => { const b = e.target.closest('button'); if (b) { e.preventDefault(); pickSug(b.dataset.c); } });
+$('#fcatin').addEventListener('keydown', e => {
+  const bs = $$('#fsug button'); if ($('#fsug').hidden || !bs.length) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sugIdx = (sugIdx + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length; bs.forEach((b, i) => b.classList.toggle('on', i === sugIdx)); bs[sugIdx].scrollIntoView({ block: 'nearest' }); }
+  else if (e.key === 'Enter' && sugIdx >= 0) { e.preventDefault(); pickSug(bs[sugIdx].dataset.c); }
+  else if (e.key === 'Escape') { e.stopPropagation(); $('#fsug').hidden = true; }
+});
+
+/* ---------- quick entry: speak or type "petrol 500 cash", "kal sabji 120", "salary 25000 mili" ---------- */
+const DEV = '०१२३४५६७८९';
+const W = list => new RegExp('(?:^|\\s)(?:' + list + ')(?=$|\\s|[,.!?])', 'gi');
+const R_INCOME = W('mila|mili|mile|milaa|aaya|aya|aayi|aai|aaye|received|receive|got|income|salary|tankhwah|sale|bikri|becha|bechi|beche|jama|credit|credited|byaj|interest|refund|मिला|मिली|मिले|आया|आई|आए|सैलरी|तनख्वाह|बिक्री|बेचा|बेची|जमा|ब्याज');
+const R_MODES = [[W('cash|nakad|nagad|naqad|kesh|नकद|नगद|कैश'), 'Cash'], [W('upi|gpay|g pay|google pay|phonepe|phone pe|paytm|bhim|online|यूपीआई|फोनपे|फ़ोनपे|पेटीएम|गूगल पे|ऑनलाइन'), 'UPI'], [W('card|credit card|debit card|कार्ड'), 'Card'], [W('bank|neft|rtgs|imps|transfer|bank transfer|बैंक|ट्रांसफर'), 'Bank transfer'], [W('cheque|check|chek|चेक'), 'Cheque']];
+const R_FILL = W('ka|ki|ke|ko|me|mein|main|se|par|pe|diya|diye|di|de|diye hai|liya|liye|li|kiya|kiye|kharcha|kharch|kharche|paid|pay|payment|spent|spend|for|the|of|on|to|in|by|rs|rs\\.|inr|rupaye|rupaiye|rupay|rupees|rupee|rupya|rupiya|ruppe|ne|maine|hamne|hai|hain|tha|the|thi|hua|hue|gaya|gaye|gayi|wala|wali|kharid|kharida|kharidi|ka bill|का|की|के|को|में|से|पर|पे|दिया|दिए|दी|लिया|लिए|ली|किया|किए|खर्च|खर्चा|खर्चे|रुपये|रुपए|रुपया|रुपैया|ने|मैंने|हमने|है|हैं|था|थे|थी|हुआ|हुए|गया|गए|गई|वाला|वाली|खरीदा|खरीदी');
+function parseQuick(raw) {
+  let s = ' ' + String(raw || '').replace(/[०-९]/g, d => DEV.indexOf(d)).replace(/₹/g, ' rs ').replace(/(\d),(\d)/g, '$1$2') + ' ';
+  const out = { type: 'expense', amount: 0, date: todayS(), mode: '', cat: '', catNew: false };
+  // explicit category: "#travel" or "... category ghar ka saman"
+  let catTxt = ''; let m = s.match(/(?:category|catagory|categary|कैटेगरी|श्रेणी)\s*[:\-]?\s*(.+)$/i);
+  if (m) { catTxt = m[1].trim(); s = s.slice(0, m.index) + ' '; }
+  else if ((m = s.match(/#([^\s#,]+(?:[ _][^\s#,\d]+)?)/))) { catTxt = m[1].replace(/_/g, ' '); s = s.replace(m[0], ' '); }
+  // date words
+  const off = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  const dw = [[W('aaj|today|आज'), 0], [W('kal|yesterday|कल'), 1], [W('parso|parson|parsoon|day before yesterday|परसों|परसो'), 2]];
+  for (const [r, n] of dw) if (r.test(s)) { out.date = off(n); s = s.replace(r, ' '); break; }
+  if ((m = s.match(/(\d{1,2})\s*(?:tarikh|tareekh|tarik|tarakh|date|तारीख|तारीख़)/i))) {
+    const d = +m[1]; if (d >= 1 && d <= 31) { const t = new Date(); let y = t.getFullYear(), mo = t.getMonth(); if (d > t.getDate()) { mo--; if (mo < 0) { mo = 11; y--; } } out.date = y + '-' + pad(mo + 1) + '-' + pad(Math.min(d, new Date(y, mo + 1, 0).getDate())); s = s.replace(m[0], ' '); }
+  } else if ((m = s.match(/(?:^|\s)(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?(?=\s)/))) {
+    let [d, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : new Date().getFullYear()]; if (y < 100) y += 2000;
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) { out.date = y + '-' + pad(mo) + '-' + pad(d); s = s.replace(m[0], ' '); }
+  }
+  // amount: biggest number, with hazar / lakh / sau / k
+  let best = 0, bestTxt = '';
+  for (const a of s.matchAll(/(\d+(?:\.\d+)?)\s*(k|hazaar|hazar|hajar|hajaar|thousand|हजार|हज़ार|lakh|lac|lakhs|लाख|sau|so|hundred|सौ)?(?=$|\s|[,.!?])/gi)) {
+    const u = (a[2] || '').toLowerCase(); const mult = /^(k|haz|haj|thou|हज)/.test(u) ? 1000 : /^(lak|lac|ला)/.test(u) ? 1e5 : /^(sau|so|hun|सौ)$/.test(u) ? 100 : 1;
+    const v = parseFloat(a[1]) * mult; if (v > best) { best = v; bestTxt = a[0]; }
+  }
+  if (best) { out.amount = Math.round(best * 100) / 100; s = s.replace(bestTxt, ' '); }
+  // income or expense, payment mode
+  if (R_INCOME.test(s)) out.type = 'income'; R_INCOME.lastIndex = 0;
+  const kwText = s.toLowerCase();
+  for (const [r, md] of R_MODES) { r.lastIndex = 0; if (r.test(s)) { out.mode = md; r.lastIndex = 0; s = s.replace(r, ' '); break; } }
+  // narration = what is left
+  let desc = s.replace(R_INCOME, ' ').replace(R_FILL, ' ').replace(R_FILL, ' ').replace(/[,.!?]+/g, ' ').replace(/\s+/g, ' ').trim();
+  desc = desc.replace(/^[a-z]/, c => c.toUpperCase());
+  out.desc = desc.slice(0, 80);
+  if (out.type === 'expense' && !desc && /salary|सैलरी/.test(kwText)) out.type = 'income';
+  if (catTxt) { const f = findCat(catTxt, out.type); out.cat = f || catTxt.replace(/^[a-z]/, c => c.toUpperCase()); out.catNew = !f; }
+  else out.cat = guess(desc + ' ' + kwText, out.type);
+  out.mode = out.mode || lastMode();
+  return out;
+}
+function qPreview() {
+  const v = $('#qin').value.trim(), el = $('#qprev'); if (!v) { el.innerHTML = ''; return null; }
+  const p = parseQuick(v);
+  el.innerHTML = [p.amount ? (p.type === 'income' ? '+' : '−') + inr2(p.amount) : 'Amount?', p.desc || '(no narration)', p.cat, p.mode, p.date === todayS() ? 'Today' : dlabel(p.date)]
+    .map((x, i) => `<span class="${i === 2 && p.catNew ? 'new' : ''}">${esc(i === 2 && p.catNew ? 'New: ' + x : x)}</span>`).join('');
+  return p;
+}
+$('#qin').addEventListener('input', qPreview);
+window.hisabParse = parseQuick;
+function quickSave(text) {
+  const p = parseQuick(text); if (!p.amount) { openForm(null, p.type, false, { ...p, desc: p.desc }); return; }
+  if (!col) { toast('Not signed in.'); return; }
+  if (p.catNew) p.cat = addCustom(p.type, p.cat);
+  const data = { type: p.type, amount: p.amount, date: p.date, desc: p.desc, cat: p.cat, mode: p.mode, note: '', rec: '', receipt: null, ts: Date.now(), via: 'quick' };
+  const ref = doc(col); setDoc(ref, data).catch(() => toast('Saving failed — check your connection.'));
+  $('#qin').value = ''; $('#qprev').innerHTML = '';
+  toast(`Saved ${p.type === 'income' ? '+' : '−'}${inr2(p.amount)} · ${p.desc || p.cat} · ${p.cat}`, () => deleteDoc(ref), () => openForm(ref.id));
+}
+$('#qform').onsubmit = e => { e.preventDefault(); const v = $('#qin').value.trim(); if (v) quickSave(v); else $('#qin').focus(); };
+
+/* ---------- voice ---------- */
+let vLang = 'en-IN'; try { vLang = localStorage.getItem('hisab-lang') || 'en-IN'; } catch { }
+const setLangBtn = () => { $('#qlang').textContent = vLang === 'hi-IN' ? 'हिं' : 'EN'; $('#qlang').title = vLang === 'hi-IN' ? 'Voice: Hindi' : 'Voice: English / Hinglish'; };
+setLangBtn();
+$('#qlang').onclick = () => { vLang = vLang === 'hi-IN' ? 'en-IN' : 'hi-IN'; try { localStorage.setItem('hisab-lang', vLang); } catch { } setLangBtn(); toast(vLang === 'hi-IN' ? 'Voice language: Hindi' : 'Voice language: English / Hinglish'); };
+let rec = null;
+const micOn = on => $('#qmic').classList.toggle('on', on);
+function heard(text) { text = String(text || '').trim(); if (!text) { toast('Kuch sunai nahi diya. Dobara boliye.'); return; } $('#qin').value = text; const p = qPreview(); if (p?.amount) quickSave(text); else { toast('Amount samajh nahi aaya — form me bhar dijiye.'); openForm(null, p?.type, false, p); } }
+$('#qmic').onclick = async () => {
+  if (NATIVE) {
+    try {
+      const av = await SpeechRecognition.available(); if (!av?.available) { toast('Voice is not available on this phone. Use the keyboard mic instead.'); $('#qin').focus(); return; }
+      const perm = await SpeechRecognition.requestPermissions(); if (perm?.speechRecognition !== 'granted') { toast('Allow microphone permission to speak entries.'); return; }
+      micOn(true); const r = await SpeechRecognition.start({ language: vLang, maxResults: 1, prompt: 'Boliye: petrol 500 cash', partialResults: false, popup: true }); micOn(false);
+      heard(r?.matches?.[0]);
+    } catch (e) { micOn(false); toast('Voice stopped. Try again or type the entry.'); }
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast('Voice typing works in Chrome. Or just type the entry.'); $('#qin').focus(); return; }
+  if (rec) { rec.stop(); return; }
+  rec = new SR(); rec.lang = vLang; rec.interimResults = true; rec.maxAlternatives = 1; let final = '';
+  rec.onresult = e => { let t = ''; for (const r of e.results) { t += r[0].transcript; } $('#qin').value = t; qPreview(); if (e.results[e.results.length - 1].isFinal) final = t; };
+  rec.onerror = e => { if (e.error === 'not-allowed') toast('Allow microphone access in the browser to speak entries.'); };
+  rec.onend = () => { micOn(false); rec = null; if (final) heard(final); };
+  micOn(true); try { rec.start(); } catch { micOn(false); rec = null; }
 };
 
 /* ---------- export ---------- */
@@ -276,7 +426,7 @@ function startData(uid) {
   unsub.forEach(f => f()); unsub = []; txns = []; rules = {}; imgCache.clear();
   bookRef = doc(fs, 'users', uid); col = collection(bookRef, 'txns'); rcol = collection(bookRef, 'receipts');
   st('Loading your records…'); const tm = setTimeout(() => st('Offline — showing what is saved on this device. Changes will sync when you are back online.'), 10000);
-  unsub.push(onSnapshot(bookRef, s => { rules = (s.exists() && s.data().rules) || {}; }, () => {}));
+  unsub.push(onSnapshot(bookRef, s => { const d = (s.exists() && s.data()) || {}; rules = d.rules || {}; custom = { expense: d.cats?.expense || [], income: d.cats?.income || [] }; refreshCatFilter(); }, () => {}));
   unsub.push(onSnapshot(col, { includeMetadataChanges: true }, s => {
     txns = s.docs.map(d => { const x = d.data(); return { id: d.id, type: x.type === 'income' ? 'income' : 'expense', amount: +x.amount || 0, date: /^\d{4}-\d\d-\d\d$/.test(x.date || '') ? x.date : todayS(), desc: String(x.desc || ''), cat: String(x.cat || 'Other'), mode: String(x.mode || 'UPI'), note: String(x.note || ''), rec: FM[x.rec] ? x.rec : '', receipt: x.receipt?.id ? { id: String(x.receipt.id), ct: String(x.receipt.ct || '') } : null, ts: +x.ts || 0 }; });
     if (!s.metadata.fromCache) { clearTimeout(tm); st(''); }
