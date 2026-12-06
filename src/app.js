@@ -463,3 +463,5 @@ else onAuthStateChanged(auth, u => {
   if (u) { show('app'); startData(u.uid); }
   else { unsub.forEach(f => f()); unsub = []; col = null; txns = []; show('login'); }
 });
+
+if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -13,6 +13,8 @@ permissions:
 jobs:
   android:
     name: Android APK
+    # Only when asked (Actions tab -> Build Hisab -> Run workflow), so everyday changes update the website only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
