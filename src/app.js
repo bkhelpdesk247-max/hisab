@@ -43,7 +43,7 @@ const KWI = [[/salary|payroll|wages|tankhwah|tankha|सैलरी|तनख्
 const keyOf = d => String(d || '').toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2).slice(0, 2).join(' ');
 const FM = { weekly: 52 / 12, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12 };
 
-let txns = [], rules = {}, custom = { expense: [], income: [] }, col = null, rcol = null, bookRef = null, unsub = [];
+let txns = [], rules = {}, cards = [], custom = { expense: [], income: [] }, col = null, rcol = null, bookRef = null, unsub = [];
 let cur = { y: now.getFullYear(), m: now.getMonth() };
 const allCats = type => [...new Set([...CATS[type], ...(custom[type] || []), ...txns.filter(t => t.type === type).map(t => t.cat)])];
 const findCat = (name, type) => { const n = String(name || '').trim().toLowerCase(); return n ? allCats(type).find(c => c.toLowerCase() === n) || '' : ''; };
@@ -64,7 +64,9 @@ function toast(msg, undo, editFn) { const b = $('#toastBox'); b.innerHTML = '<di
 const ymS = () => cur.y + '-' + pad(cur.m + 1);
 const inPer = (t, p) => p === 'a' || (p === 'y' ? t.date.startsWith(cur.y + '-') : t.date.startsWith(ymS()));
 const tot = (arr, type) => arr.reduce((s, t) => s + (t.type === type ? t.amount : 0), 0);
-const row = t => `<button type="button" class="tx ${t.type}" data-id="${esc(t.id)}"><span class="ic">${esc((t.cat || '?').slice(0, 1))}</span><span class="tm"><b>${esc(t.desc || t.cat)}</b><small>${esc(t.cat)} · ${esc(t.mode)}${t.rec ? ' · repeats ' + esc(t.rec) : ''}${t.receipt ? ' · receipt' : ''}</small></span><span class="amt ${t.type}">${t.type === 'income' ? '+' : '−'}${inr2(t.amount)}</span></button>`;
+const cardName = id => { const c = cards.find(c => c.id === id); return c ? c.name + (c.last4 ? ' ••' + c.last4 : '') : 'Card'; };
+const payLabel = t => t.card ? cardName(t.card) : t.mode;
+const row = t => `<button type="button" class="tx ${t.type}" data-id="${esc(t.id)}"><span class="ic">${t.type === 'cardpay' ? '⇄' : esc((t.cat || '?').slice(0, 1))}</span><span class="tm"><b>${esc(t.desc || t.cat)}</b><small>${t.type === 'cardpay' ? 'Card bill paid · from ' + esc(t.mode) : esc(t.cat) + ' · ' + esc(payLabel(t))}${t.rec ? ' · repeats ' + esc(t.rec) : ''}${t.receipt ? ' · receipt' : ''}</small></span><span class="amt ${t.type}">${t.type === 'income' ? '+' : t.type === 'cardpay' ? '' : '−'}${inr2(t.amount)}</span></button>`;
 const dlabel = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: y === now.getFullYear() ? undefined : 'numeric' }); };
 
 /* ---------- receipt images (stored as compressed JPEG in Firestore) ---------- */
@@ -94,13 +96,13 @@ function renderMonth() {
   const modes = {}; for (const t of L) if (t.type === 'expense') modes[t.mode] = (modes[t.mode] || 0) + t.amount;
   const days = new Date(cur.y, cur.m + 1, 0).getDate(), el = ymS() === today.slice(0, 7) ? now.getDate() : days;
   const rec = L.filter(t => t.type === 'expense' && t.rec).reduce((s, t) => s + t.amount, 0); const big = L.filter(t => t.type === 'expense').sort((a, b) => b.amount - a.amount)[0];
-  const kv = [['Transactions', L.length], ['Average spend per day', inr(x / el)], ['Recurring bills paid', inr(rec)], ['Biggest expense', big ? inr(big.amount) + ' · ' + (big.desc || big.cat) : '—'], ['Savings rate', i ? Math.round(net / i * 100) + '%' : '—'], ...Object.entries(modes).sort((a, b) => b[1] - a[1]).map(([m, v]) => ['Paid by ' + m, inr(v)]), ['Receipts attached', L.filter(t => t.receipt).length]];
+  const kv = [['Transactions', L.length], ['Average spend per day', inr(x / el)], ['Recurring bills paid', inr(rec)], ['Biggest expense', big ? inr(big.amount) + ' · ' + (big.desc || big.cat) : '—'], ['Savings rate', i ? Math.round(net / i * 100) + '%' : '—'], ...Object.entries(modes).sort((a, b) => b[1] - a[1]).map(([m, v]) => ['Paid by ' + m, inr(v)]), ['Card bills paid', inr(L.filter(t => t.type === 'cardpay').reduce((a, t) => a + t.amount, 0))], ['Receipts attached', L.filter(t => t.receipt).length]];
   $('#mglance').innerHTML = kv.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
 }
 
 function renderTxns() {
   const q = $('#q').value.trim().toLowerCase(), p = $('#fper').value, ty = $('#ftype').value, c = $('#fcat').value;
-  const L = txns.filter(t => inPer(t, p) && (!ty || t.type === ty) && (!c || t.cat === c) && (!q || (t.desc + ' ' + t.note + ' ' + t.cat + ' ' + t.mode).toLowerCase().includes(q))).sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
+  const L = txns.filter(t => inPer(t, p) && (!ty || t.type === ty) && (!c || t.cat === c) && (!q || (t.desc + ' ' + t.note + ' ' + t.cat + ' ' + t.mode + ' ' + (t.card ? cardName(t.card) : '')).toLowerCase().includes(q))).sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
   $('#tsum').innerHTML = `<span>${L.length} entries</span><span>In <b>${inr(tot(L, 'income'))}</b></span><span>Out <b>${inr(tot(L, 'expense'))}</b></span>`;
   let h = '', d = ''; for (const t of L.slice(0, 400)) { if (t.date !== d) { d = t.date; const ds = L.filter(x => x.date === d && x.type === 'expense').reduce((s, x) => s + x.amount, 0); h += `<div class="day"><span>${esc(dlabel(d))}</span><span>${ds ? '−' + inr(ds) : ''}</span></div>`; } h += row(t); }
   $('#tlist').innerHTML = h || '<div class="empty">No transactions match.</div>';
@@ -153,9 +155,9 @@ function renderReceipts() {
   fillImgs($('#rgrid'));
 }
 
-const VIEWS = ['month', 'txns', 'recurring', 'year', 'receipts'];
+const VIEWS = ['month', 'txns', 'recurring', 'cards', 'year', 'receipts'];
 function view() { const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'month'; for (const n of VIEWS) $('#v-' + n).hidden = n !== v; $$('#nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + v)); return v; }
-function render() { $('#ml').textContent = MN[cur.m] + ' ' + cur.y; const v = view(); ({ month: renderMonth, txns: renderTxns, recurring: renderRec, year: renderYear, receipts: renderReceipts })[v](); }
+function render() { $('#ml').textContent = MN[cur.m] + ' ' + cur.y; const v = view(); ({ month: renderMonth, txns: renderTxns, recurring: renderRec, cards: renderCards, year: renderYear, receipts: renderReceipts })[v](); }
 addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
 $('#pm').onclick = () => { cur.m--; if (cur.m < 0) { cur.m = 11; cur.y--; } render(); };
 $('#nm').onclick = () => { cur.m++; if (cur.m > 11) { cur.m = 0; cur.y++; } render(); };
@@ -175,15 +177,21 @@ function rPrev() {
   else r.textContent = 'No receipt attached';
 }
 function openForm(id, type, pick, pre) {
-  edit = id ? txns.find(t => t.id === id) : null; const v = edit || pre || {}; pend = null; dropR = false; const today = todayS();
+  const ex = id ? txns.find(t => t.id === id) : null; if (ex?.type === 'cardpay') { openPay(null, ex); return; }
+  edit = ex; const v = edit || pre || {}; fillModes(); pend = null; dropR = false; const today = todayS();
   $('#ftitle').textContent = edit ? 'Edit transaction' : 'Add transaction'; $('#famt').value = v.amount || ''; $('#fdate').value = v.date || (ymS() === today.slice(0, 7) ? today : ymS() + '-01');
-  $('#fdesc').value = v.desc || ''; $('#fnote').value = v.note || ''; $('#fmode').value = v.mode || lastMode(); $('#frec').value = v.rec || ''; setType(v.type || type || 'expense', v.cat);
+  $('#fdesc').value = v.desc || ''; $('#fnote').value = v.note || ''; $('#fmode').value = v.card && cards.some(c => c.id === v.card) ? 'card:' + v.card : (v.mode || (v.amount ? 'UPI' : lastModeVal())); cardHint(); $('#frec').value = v.rec || ''; setType(v.type || type || 'expense', v.cat);
   $('#fdel').hidden = !edit; $('#fdel').textContent = 'Delete'; $('#ferr').textContent = ''; $('#ffile').value = ''; rPrev();
   if ($('#ov').hidden) history.pushState({ sheet: 1 }, '', location.href);
   $('#ov').hidden = false; document.body.style.overflow = 'hidden';
   if (pick) $('#ffile').click(); else if (!NATIVE && !v.amount) setTimeout(() => $('#famt').focus(), 50);
 }
-const lastMode = () => [...txns].sort((a, b) => b.ts - a.ts)[0]?.mode || 'UPI';
+const lastTx = () => [...txns].filter(t => t.type !== 'cardpay').sort((a, b) => b.ts - a.ts)[0];
+const lastMode = () => lastTx()?.mode || 'UPI';
+const lastModeVal = () => { const t = lastTx(); return t?.card && cards.some(c => c.id === t.card) ? 'card:' + t.card : (t?.mode || 'UPI'); };
+const modeOf = v => String(v).startsWith('card:') ? 'Card' : v;
+const cardOf = v => String(v).startsWith('card:') ? v.slice(5) : '';
+function fillModes() { const sel = $('#fmode'), v = sel.value; sel.innerHTML = ['UPI', 'Cash'].map(m => `<option>${m}</option>`).join('') + cards.map(c => `<option value="card:${esc(c.id)}">${esc(c.name)}${c.last4 ? ' ••' + esc(c.last4) : ''}</option>`).join('') + `<option value="Card">${cards.length ? 'Other card' : 'Card'}</option><option>Bank transfer</option><option>Cheque</option>`; if (v) sel.value = v; }
 
 function closeForm(fromPop) { if ($('#ov').hidden) return; $('#ov').hidden = true; document.body.style.overflow = ''; if (!fromPop && history.state?.sheet) history.back(); }
 addEventListener('popstate', () => closeForm(true));
@@ -261,7 +269,7 @@ $('#frm').onsubmit = async e => {
     let receipt = dropR ? null : (edit?.receipt || null);
     if (pend) { const rref = doc(rcol); const w = setDoc(rref, { data: pend, ts: Date.now() }); imgCache.set(rref.id, Promise.resolve(pend)); receipt = { id: rref.id, ct: 'image/jpeg' }; w.catch(() => toast('Receipt photo could not be saved.')); }
     if (edit?.receipt && (dropR || pend)) deleteDoc(doc(rcol, edit.receipt.id)).catch(() => {});
-    const data = { type: ftype, amount: Math.round(amount * 100) / 100, date: $('#fdate').value || todayS(), desc, cat, mode: $('#fmode').value, note: $('#fnote').value.trim(), rec: $('#frec').value, receipt, ts: edit?.ts || Date.now() };
+    const data = { type: ftype, amount: Math.round(amount * 100) / 100, date: $('#fdate').value || todayS(), desc, cat, mode: modeOf($('#fmode').value), card: cardOf($('#fmode').value), note: $('#fnote').value.trim(), rec: $('#frec').value, receipt, ts: edit?.ts || Date.now() };
     const ref = edit ? doc(col, edit.id) : doc(col);
     // Firestore applies writes locally at once and syncs when online, so don't wait for the server.
     setDoc(ref, data).catch(err => toast(err?.code === 'resource-exhausted' ? 'Free storage limit reached.' : 'Saving failed — check your connection.'));
@@ -333,6 +341,13 @@ function parseQuick(raw) {
     let [d, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : new Date().getFullYear()]; if (y < 100) y += 2000;
     if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) { out.date = y + '-' + pad(mo) + '-' + pad(d); s = s.replace(m[0], ' '); }
   }
+  // which card? match a card's name word ("hdfc", "millennia") or its last 4 digits
+  const lowS = ' ' + s.toLowerCase().replace(/[,.!?]/g, ' ') + ' '; let card = null;
+  for (const c of cards) {
+    const toks = [...String(c.name).toLowerCase().split(/\s+/).filter(w => w.length >= 3 && !/^(card|credit|debit|bank|the)$/.test(w)), ...(c.last4 ? [c.last4] : [])];
+    const hit = toks.find(tk => lowS.includes(' ' + tk + ' ')); if (hit) { card = c; s = s.replace(new RegExp('(^|\\s)' + hit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=\\s|$|[,.!?])', 'gi'), ' '); break; }
+  }
+  const payBill = /(card|कार्ड)[^0-9]{0,14}(bill|payment|pay|bhara|bhari|bharna|bhar diya|outstanding|due|बिल|पेमेंट|भुगतान|भरा)/i.test(raw) || (card && /(bill|payment|बिल|पेमेंट)/i.test(raw));
   // amount: biggest number, with hazar / lakh / sau / k
   const cands = [];
   for (const a of s.matchAll(/(\d+(?:\.\d+)?)\s*(k|hazaar|hazar|hajar|hajaar|thousand|हजार|हज़ार|lakh|lac|lakhs|लाख|sau|so|hundred|सौ)?(?=$|\s|[,.!?])/gi)) {
@@ -345,6 +360,11 @@ function parseQuick(raw) {
   const pool = cands.some(c => c.money) ? cands.filter(c => c.money) : cands.some(c => !c.yearLike) ? cands.filter(c => !c.yearLike) : cands;
   const top = pool.sort((x, y) => y.v - x.v)[0]; let best = top?.v || 0, bestTxt = top?.txt || '';
   if (best) { out.amount = Math.round(best * 100) / 100; s = s.replace(bestTxt, ' '); }
+  if (payBill && (card || cards.length === 1)) {
+    const c = card || cards[0]; let from = '';
+    for (const [r, md] of R_MODES) { r.lastIndex = 0; if (md !== 'Card' && r.test(s)) from = md; r.lastIndex = 0; }
+    return { ...out, type: 'cardpay', card: c.id, mode: from || 'UPI', desc: 'Card bill · ' + cardName(c.id), cat: 'Card payment', catNew: false };
+  }
   // income or expense, payment mode
   if (R_INCOME.test(s)) out.type = 'income'; R_INCOME.lastIndex = 0;
   const kwText = s.toLowerCase();
@@ -356,13 +376,15 @@ function parseQuick(raw) {
   if (out.type === 'expense' && !desc && /salary|सैलरी/.test(kwText)) out.type = 'income';
   if (catTxt) { const f = findCat(catTxt, out.type); out.cat = f || catTxt.replace(/^[a-z]/, c => c.toUpperCase()); out.catNew = !f; }
   else out.cat = guess(desc + ' ' + kwText, out.type);
-  out.mode = out.mode || lastMode();
+  if (card) { out.mode = 'Card'; out.card = card.id; }
+  else if (out.mode === 'Card' && cards.length === 1) out.card = cards[0].id;
+  if (!out.mode) { const lt = lastTx(); out.mode = lt?.mode || 'UPI'; if (lt?.card && lt.mode === 'Card' && cards.some(c => c.id === lt.card)) out.card = lt.card; }
   return out;
 }
 function qPreview() {
   const v = $('#qin').value.trim(), el = $('#qprev'); if (!v) { el.innerHTML = ''; return null; }
   const p = parseQuick(v);
-  el.innerHTML = [p.amount ? (p.type === 'income' ? '+' : '−') + inr2(p.amount) : 'Amount?', p.desc || '(no narration)', p.cat, p.mode, p.date === todayS() ? 'Today' : dlabel(p.date)]
+  el.innerHTML = [p.amount ? (p.type === 'income' ? '+' : p.type === 'cardpay' ? '' : '−') + inr2(p.amount) : 'Amount?', p.desc || '(no narration)', p.cat, p.type === 'cardpay' ? 'from ' + p.mode : p.card ? cardName(p.card) : p.mode, p.date === todayS() ? 'Today' : dlabel(p.date)]
     .map((x, i) => `<span class="${i === 2 && p.catNew ? 'new' : ''}">${esc(i === 2 && p.catNew ? 'New: ' + x : x)}</span>`).join('');
   return p;
 }
@@ -372,7 +394,7 @@ function quickSave(text) {
   const parts = String(text).split(/\s*(?:,|;|\saur\s|\sand\s|\sऔर\s|\sphir\s)\s*/i).map(x => x.trim()).filter(Boolean);
   if (parts.length > 1 && parts.every(x => parseQuick(x).amount)) {
     const shared = parseQuick(text); // a date or mode said once applies to all parts
-    const refs = parts.map(x => { const p = parseQuick(x); if (p.date === todayS()) p.date = shared.date; if (!R_MODES.some(([r]) => { r.lastIndex = 0; const h = r.test(x); r.lastIndex = 0; return h; })) p.mode = shared.mode; if (p.catNew) p.cat = addCustom(p.type, p.cat); const ref = doc(col); setDoc(ref, { type: p.type, amount: p.amount, date: p.date, desc: p.desc, cat: p.cat, mode: p.mode, note: '', rec: '', receipt: null, ts: Date.now(), via: 'quick' }).catch(() => toast('Saving failed — check your connection.')); return [ref, p]; });
+    const refs = parts.map(x => { const p = parseQuick(x); if (p.date === todayS()) p.date = shared.date; if (p.type !== 'cardpay' && !p.card && !R_MODES.some(([r]) => { r.lastIndex = 0; const h = r.test(x); r.lastIndex = 0; return h; })) { p.mode = shared.mode; p.card = shared.card || ''; } if (p.catNew) p.cat = addCustom(p.type, p.cat); const ref = doc(col); setDoc(ref, { type: p.type, amount: p.amount, date: p.date, desc: p.desc, cat: p.cat, mode: p.mode, card: p.card || '', note: '', rec: '', receipt: null, ts: Date.now(), via: 'quick' }).catch(() => toast('Saving failed — check your connection.')); return [ref, p]; });
     $('#qin').value = ''; $('#qprev').innerHTML = '';
     toast(`Saved ${refs.length} entries · ${inr2(refs.reduce((t, [, p]) => t + p.amount, 0))}`, () => refs.forEach(([r]) => deleteDoc(r)));
     return;
@@ -380,10 +402,10 @@ function quickSave(text) {
   const p = parseQuick(text); if (!p.amount) { openForm(null, p.type, false, { ...p, desc: p.desc }); return; }
   if (!col) { toast('Not signed in.'); return; }
   if (p.catNew) p.cat = addCustom(p.type, p.cat);
-  const data = { type: p.type, amount: p.amount, date: p.date, desc: p.desc, cat: p.cat, mode: p.mode, note: '', rec: '', receipt: null, ts: Date.now(), via: 'quick' };
+  const data = { type: p.type, amount: p.amount, date: p.date, desc: p.desc, cat: p.cat, mode: p.mode, card: p.card || '', note: '', rec: '', receipt: null, ts: Date.now(), via: 'quick' };
   const ref = doc(col); setDoc(ref, data).catch(() => toast('Saving failed — check your connection.'));
   $('#qin').value = ''; $('#qprev').innerHTML = '';
-  toast(`Saved ${p.type === 'income' ? '+' : '−'}${inr2(p.amount)} · ${p.desc || p.cat} · ${p.cat}`, () => deleteDoc(ref), () => openForm(ref.id));
+  toast(`Saved ${p.type === 'income' ? '+' : p.type === 'cardpay' ? 'card bill ' : '−'}${inr2(p.amount)} · ${p.desc || p.cat} · ${p.cat}`, () => deleteDoc(ref), () => openForm(ref.id));
 }
 $('#qform').onsubmit = e => { e.preventDefault(); const v = $('#qin').value.trim(); if (v) quickSave(v); else $('#qin').focus(); };
 
@@ -415,10 +437,108 @@ $('#qmic').onclick = async () => {
   micOn(true); try { rec.start(); } catch { micOn(false); rec = null; }
 };
 
+/* ---------- credit cards: outstanding, due dates, which card to use ---------- */
+const DAY = 864e5;
+const dstr = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const onDay = (y, m, day) => new Date(y, m, Math.min(day, new Date(y, m + 1, 0).getDate()));
+const today0 = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const lastStmt = (c, ref) => { let d = onDay(ref.getFullYear(), ref.getMonth(), c.stmt); if (d > ref) d = onDay(ref.getFullYear(), ref.getMonth() - 1, c.stmt); return d; };
+const nextStmt = (c, ref) => { let d = onDay(ref.getFullYear(), ref.getMonth(), c.stmt); if (d < ref) d = onDay(ref.getFullYear(), ref.getMonth() + 1, c.stmt); return d; };
+const dueAfter = (c, sd) => { let d = onDay(sd.getFullYear(), sd.getMonth(), c.due); if (d <= sd) d = onDay(sd.getFullYear(), sd.getMonth() + 1, c.due); return d; };
+const fmtD = d => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+function cardStats(c) {
+  const t0 = today0(), ls = lastStmt(c, t0), lsS = dstr(ls); let out = 0, unbilled = 0, monthSpend = 0;
+  for (const t of txns) {
+    if (t.card !== c.id) continue; const v = t.type === 'expense' ? t.amount : -t.amount; out += v;
+    if (t.type !== 'cardpay' && t.date > lsS) unbilled += v;
+    if (t.type === 'expense' && t.date.startsWith(dstr(t0).slice(0, 7))) monthSpend += t.amount;
+  }
+  const billed = Math.max(0, out - Math.max(0, unbilled)), due = dueAfter(c, ls), daysLeft = Math.round((due - t0) / DAY);
+  const ns = nextStmt(c, t0), nd = dueAfter(c, ns), free = Math.round((nd - t0) / DAY);
+  return { out, unbilled: Math.max(0, unbilled), billed, due, daysLeft, ns, nd, free, avail: c.limit ? c.limit - out : Infinity, util: c.limit ? out / c.limit : 0, monthSpend };
+}
+function bestCards(amount) {
+  return cards.map(c => ({ c, ...cardStats(c) })).filter(x => x.avail >= (amount || 0)).sort((a, b) => b.free - a.free || b.avail - a.avail);
+}
+function cardHint() {
+  const el = $('#fcardhint'); if (!el) return; const v = $('#fmode').value, amt = +$('#famt').value || 0;
+  if (!cards.length || ftype !== 'expense') { el.textContent = ''; return; }
+  if (v.startsWith('card:')) { const c = cards.find(c => c.id === v.slice(5)); if (!c) { el.textContent = ''; return; } const st = cardStats(c); el.textContent = `${st.free} days interest-free${c.limit ? ' · ' + inr(st.avail) + ' available' : ''}${amt && st.avail < amt ? ' · over limit!' : ''}`; return; }
+  const b = bestCards(amt)[0]; el.textContent = b && (v === 'Card' || v === 'UPI') ? `Best card today: ${b.c.name} (${b.free} days free)` : '';
+}
+$('#fmode').addEventListener('change', cardHint); $('#famt').addEventListener('input', cardHint);
+
+function renderCards() {
+  const best = bestCards(0);
+  if (!cards.length) { $('#cbest').innerHTML = ''; $('#clist').innerHTML = '<div class="empty">No cards yet. Add your credit cards to see what you owe on each, when the bill is due, and which card gives the most interest-free days today.</div>'; return; }
+  const b = best[0];
+  $('#cbest').innerHTML = b ? `<div class="best"><small>Best card to use today</small><span class="num">${esc(b.c.name)}${b.c.last4 ? ' ••' + esc(b.c.last4) : ''}</span><span>${b.free} days interest-free — today's spend goes in the ${esc(fmtD(b.ns))} bill, payable by ${esc(fmtD(b.nd))}.</span>${best.length > 1 ? `<small>Next: ${best.slice(1, 4).map(x => esc(x.c.name) + ' (' + x.free + ' days)').join(', ')}</small>` : ''}</div>` : '<div class="best"><small>Best card to use today</small><span>All cards are at their limit.</span></div>';
+  $('#clist').innerHTML = cards.map(c => {
+    const s = cardStats(c); const late = s.billed > 0 && s.daysLeft < 0;
+    const dueTxt = s.billed > 0 ? (late ? `overdue since ${fmtD(s.due)}` : s.daysLeft === 0 ? 'due today' : `due ${fmtD(s.due)} · in ${s.daysLeft} days`) : 'nothing due';
+    return `<div class="cc"><div class="top"><h3>${esc(c.name)}</h3><small>${c.last4 ? '••' + esc(c.last4) : ''}</small></div>
+      <div><small>Total outstanding</small><div class="out">${inr2(Math.max(0, s.out))}</div></div>
+      ${c.limit ? `<div class="util"><i class="${s.util > .7 ? 'hi' : ''}" style="width:${Math.min(100, Math.max(0, s.util * 100)).toFixed(1)}%"></i></div><small>${inr(Math.max(0, s.avail))} available of ${inr(c.limit)} · ${Math.round(s.util * 100)}% used</small>` : ''}
+      <div><div class="kv"><span>Bill to pay</span><b>${inr2(s.billed)} <span class="due ${late ? 'late' : ''}">${esc(dueTxt)}</span></b></div>
+      <div class="kv"><span>Unbilled (next bill ${esc(fmtD(s.ns))})</span><b>${inr2(s.unbilled)}</b></div>
+      <div class="kv"><span>Interest-free if used today</span><b>${s.free} days</b></div>
+      <div class="kv"><span>Spent this month</span><b>${inr2(s.monthSpend)}</b></div></div>
+      <div class="acts"><button class="btn pri" type="button" data-pay="${esc(c.id)}">Pay bill</button><button class="btn" type="button" data-cedit="${esc(c.id)}">Edit</button><button class="btn" type="button" data-cq="${esc(c.name)}">Transactions</button></div></div>`;
+  }).join('');
+}
+$('#clist').addEventListener('click', e => {
+  const p = e.target.closest('[data-pay]'), ed = e.target.closest('[data-cedit]'), q = e.target.closest('[data-cq]');
+  if (p) openPay(p.dataset.pay); if (ed) openCard(ed.dataset.cedit);
+  if (q) { $('#q').value = q.dataset.cq; $('#fper').value = 'a'; $('#ftype').value = ''; $('#fcat').value = ''; location.hash = '#txns'; }
+});
+$('#cadd').onclick = () => openCard();
+
+// card sheet (add / edit card, or record a bill payment)
+let cEdit = null, cMode = 'card', pEdit = null;
+$('#cstmt').innerHTML = $('#cdue').innerHTML = Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+function showSheet2() { if ($('#ov2').hidden) history.pushState({ sheet: 2 }, '', location.href); $('#ov2').hidden = false; document.body.style.overflow = 'hidden'; $('#cerr').textContent = ''; $('#cdel').textContent = 'Delete'; }
+function closeSheet2(fromPop) { if ($('#ov2').hidden) return; $('#ov2').hidden = true; document.body.style.overflow = ''; if (!fromPop && history.state?.sheet) history.back(); }
+addEventListener('popstate', () => closeSheet2(true));
+$('#ccancel').onclick = () => closeSheet2(); $('#ov2').addEventListener('click', e => { if (e.target.id === 'ov2') closeSheet2(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet2(); });
+function openCard(id) {
+  cMode = 'card'; cEdit = id ? cards.find(c => c.id === id) : null; $('#cfCard').hidden = false; $('#cfPay').hidden = true;
+  $('#ctitle').textContent = cEdit ? 'Edit card' : 'Add card'; $('#cname').value = cEdit?.name || ''; $('#clast').value = cEdit?.last4 || ''; $('#climit').value = cEdit?.limit || '';
+  $('#cstmt').value = String(cEdit?.stmt || 15); $('#cdue').value = String(cEdit?.due || 5); $('#cdel').hidden = !cEdit; $('#csave').textContent = 'Save card'; showSheet2(); if (!NATIVE) setTimeout(() => $('#cname').focus(), 50);
+}
+function openPay(cardId, txn) {
+  if (!cards.length && !txn) { toast('Add a card first.'); openCard(); return; }
+  cMode = 'pay'; pEdit = txn || null; $('#cfCard').hidden = true; $('#cfPay').hidden = false; $('#ctitle').textContent = pEdit ? 'Card bill payment' : 'Pay card bill';
+  $('#pcard').innerHTML = cards.map(c => `<option value="${esc(c.id)}">${esc(c.name)}${c.last4 ? ' ••' + esc(c.last4) : ''}</option>`).join('') + (pEdit && !cards.some(c => c.id === pEdit.card) ? `<option value="${esc(pEdit.card)}">Deleted card</option>` : '');
+  $('#pcard').value = pEdit?.card || cardId || cards[0]?.id || ''; $('#pdate').value = pEdit?.date || todayS(); $('#pfrom').value = pEdit?.mode || 'UPI';
+  payHint(!pEdit); if (pEdit) $('#pamt').value = pEdit.amount; $('#cdel').hidden = !pEdit; $('#csave').textContent = 'Save payment'; showSheet2();
+}
+function payHint(fill) { const c = cards.find(c => c.id === $('#pcard').value); if (!c) { $('#phint').textContent = ''; return; } const s = cardStats(c); $('#phint').textContent = `Bill ${inr2(s.billed)} due ${fmtD(s.due)} · total outstanding ${inr2(Math.max(0, s.out))}`; if (fill) $('#pamt').value = s.billed > 0 ? s.billed : (s.out > 0 ? s.out : ''); }
+$('#pcard').onchange = () => payHint(!pEdit);
+$('#cform').onsubmit = e => {
+  e.preventDefault(); if (!bookRef || !col) { $('#cerr').textContent = 'Not signed in.'; return; }
+  if (cMode === 'card') {
+    const name = $('#cname').value.trim().replace(/\s+/g, ' '); if (!name) { $('#cerr').textContent = 'Give the card a name.'; return; }
+    const last4 = $('#clast').value.replace(/\D/g, '').slice(-4); const c = { id: cEdit?.id || 'c' + Date.now().toString(36), name, last4, limit: Math.max(0, +$('#climit').value || 0), stmt: +$('#cstmt').value, due: +$('#cdue').value };
+    cards = cEdit ? cards.map(x => x.id === c.id ? c : x) : [...cards, c];
+    setDoc(bookRef, { cards }, { merge: true }).catch(() => toast('Card could not be saved.')); closeSheet2(); fillModes(); render(); toast(cEdit ? 'Card updated' : 'Card added: ' + name);
+  } else {
+    const amount = +$('#pamt').value; if (!(amount > 0)) { $('#cerr').textContent = 'Enter the amount you paid.'; return; }
+    const cid = $('#pcard').value, data = { type: 'cardpay', amount: Math.round(amount * 100) / 100, date: $('#pdate').value || todayS(), desc: 'Card bill · ' + cardName(cid), cat: 'Card payment', mode: $('#pfrom').value, card: cid, note: '', rec: '', receipt: null, ts: pEdit?.ts || Date.now() };
+    const ref = pEdit ? doc(col, pEdit.id) : doc(col); setDoc(ref, data).catch(() => toast('Saving failed — check your connection.'));
+    closeSheet2(); toast((pEdit ? 'Updated · ' : 'Paid ') + inr2(data.amount) + ' to ' + cardName(cid), pEdit ? null : () => deleteDoc(ref));
+  }
+};
+$('#cdel').onclick = () => {
+  const b = $('#cdel'); if (b.textContent === 'Delete') { b.textContent = 'Tap again to delete'; return; }
+  if (cMode === 'card' && cEdit) { cards = cards.filter(c => c.id !== cEdit.id); setDoc(bookRef, { cards }, { merge: true }).catch(() => {}); closeSheet2(); fillModes(); render(); toast('Card removed. Its past entries stay.'); }
+  else if (pEdit) { const { id, ...d } = pEdit; deleteDoc(doc(col, id)).catch(() => {}); closeSheet2(); toast('Payment deleted', () => setDoc(doc(col, id), d)); }
+};
+
 /* ---------- export ---------- */
 $('#exp').onclick = async () => {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"'; const L = [...txns].sort((a, b) => a.date.localeCompare(b.date));
-  const csv = ['Date,Type,Amount,Category,Description,Paid by,Repeats,Note,Receipt'].concat(L.map(t => [t.date, t.type, t.amount, t.cat, t.desc, t.mode, t.rec, t.note, t.receipt ? 'yes' : ''].map(q).join(','))).join('\n');
+  const csv = ['Date,Type,Amount,Category,Description,Paid by,Repeats,Note,Receipt'].concat(L.map(t => [t.date, t.type, t.amount, t.cat, t.desc, t.type === 'cardpay' ? 'Card bill: ' + cardName(t.card) + ' (from ' + t.mode + ')' : payLabel(t), t.rec, t.note, t.receipt ? 'yes' : ''].map(q).join(','))).join('\n');
   if (!NATIVE) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'hisab-' + todayS() + '.csv'; document.body.append(a); a.click(); a.remove(); return; }
   try { await navigator.clipboard.writeText(csv); toast('CSV copied — paste into Excel or WhatsApp. On computer it downloads as a file.'); } catch { toast('Open Hisab on your computer to download the CSV file.'); }
 };
@@ -449,9 +569,9 @@ function startData(uid) {
   unsub.forEach(f => f()); unsub = []; txns = []; rules = {}; imgCache.clear();
   bookRef = doc(fs, 'users', uid); col = collection(bookRef, 'txns'); rcol = collection(bookRef, 'receipts');
   st('Loading your records…'); const tm = setTimeout(() => st('Offline — showing what is saved on this device. Changes will sync when you are back online.'), 10000);
-  unsub.push(onSnapshot(bookRef, s => { const d = (s.exists() && s.data()) || {}; rules = d.rules || {}; custom = { expense: d.cats?.expense || [], income: d.cats?.income || [] }; refreshCatFilter(); }, () => {}));
+  unsub.push(onSnapshot(bookRef, s => { const d = (s.exists() && s.data()) || {}; rules = d.rules || {}; custom = { expense: d.cats?.expense || [], income: d.cats?.income || [] }; cards = Array.isArray(d.cards) ? d.cards.filter(c => c && c.id && c.name) : []; refreshCatFilter(); fillModes(); render(); }, () => {}));
   unsub.push(onSnapshot(col, { includeMetadataChanges: true }, s => {
-    txns = s.docs.map(d => { const x = d.data(); return { id: d.id, type: x.type === 'income' ? 'income' : 'expense', amount: +x.amount || 0, date: /^\d{4}-\d\d-\d\d$/.test(x.date || '') ? x.date : todayS(), desc: String(x.desc || ''), cat: String(x.cat || 'Other'), mode: String(x.mode || 'UPI'), note: String(x.note || ''), rec: FM[x.rec] ? x.rec : '', receipt: x.receipt?.id ? { id: String(x.receipt.id), ct: String(x.receipt.ct || '') } : null, ts: +x.ts || 0 }; });
+    txns = s.docs.map(d => { const x = d.data(); return { id: d.id, type: x.type === 'income' || x.type === 'cardpay' ? x.type : 'expense', card: String(x.card || ''), amount: +x.amount || 0, date: /^\d{4}-\d\d-\d\d$/.test(x.date || '') ? x.date : todayS(), desc: String(x.desc || ''), cat: String(x.cat || 'Other'), mode: String(x.mode || 'UPI'), note: String(x.note || ''), rec: FM[x.rec] ? x.rec : '', receipt: x.receipt?.id ? { id: String(x.receipt.id), ct: String(x.receipt.ct || '') } : null, ts: +x.ts || 0 }; });
     if (!s.metadata.fromCache) { clearTimeout(tm); st(''); }
     render();
   }, () => { clearTimeout(tm); st('Could not load your records right now.'); }));
